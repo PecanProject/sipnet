@@ -34,6 +34,10 @@ typedef struct BalanceTrackerStruct {
   // Checks
   double deltaC;
   double deltaN;
+
+  // Nitrogen correction from C:N-weighted plant stocks that are rounded to
+  // zero by ensureNonNegativeStocks().
+  double nitrogenRoundingAllowance;
 } BalanceTracker;
 
 // Global var
@@ -48,6 +52,10 @@ void initBalanceTracker(void);
 // Returns 1 if a balance residual is nonfinite or has magnitude >=
 // BALANCE_TOLERANCE
 int balanceResidualFailed(double residual);
+
+// Returns 1 if a nitrogen residual is nonfinite or reaches the nitrogen
+// rounding tolerance.
+int nitrogenBalanceResidualFailed(double residual);
 
 // Exits with EXIT_CODE_INTERNAL_ERROR if the carbon or nitrogen balance fails
 void checkBalance(void);

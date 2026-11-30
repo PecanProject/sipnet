@@ -1,9 +1,12 @@
 #include <math.h>
+#include <stdbool.h>
 
 #include "utils/tUtils.h"
 #include "utils/exitHandler.c"
 #include "sipnet/balance.h"
 #include "sipnet/state.h"
+
+void ensureNonNegativeStocks(void);
 
 // Unit tests for the pass/fail decision in checkBalance(). The tracker is set
 // up so that the pool delta alone produces the requested residual, with the
@@ -155,6 +158,59 @@ static int testBalancedStep(void) {
   return 0;
 }
 
+// A rounding-sized negative leaf stock is accepted by ensureNonNegativeStocks(),
+// and its C:N-weighted correction must be included in the nitrogen tolerance.
+static int testNitrogenStockCorrection(void) {
+  int jmp_rval;
+  initBalanceTracker();
+  ctx.nitrogenCycle = true;
+  ctx.litterPool = false;
+  params.leafCN = 0.01;
+  params.woodCN = 100.0;
+  params.fineRootCN = 40.0;
+
+  envi.plantWoodC = 0.0;
+  envi.plantLeafC = -0.5 * EPS;
+  envi.fineRootC = 0.0;
+  envi.coarseRootC = 0.0;
+  envi.soilC = 0.0;
+  envi.litterC = 0.0;
+  envi.soilWater = 0.0;
+  envi.soilOrgN = 0.0;
+  envi.litterN = 0.0;
+  envi.minN = 0.0;
+  envi.plantStorageN = 0.0;
+
+  updateBalanceTrackerPreUpdate();
+  ensureNonNegativeStocks();
+  updateBalanceTrackerPostUpdate();
+
+  really_exit = 0;
+  should_exit = 0;
+  exit_result = 1;
+  jmp_rval = setjmp(jump_env);
+  if (!jmp_rval) {
+    checkBalance();
+  }
+  test_assert(jmp_rval == 0);
+
+  if (!exit_result) {
+    logTest("FAIL: nitrogen stock correction exited unexpectedly\n");
+    return 1;
+  }
+  if (fabs(balanceTracker.nitrogenRoundingAllowance - 5e-7) > 1e-12) {
+    logTest("FAIL: nitrogen rounding allowance %.17g, expected 5e-7\n",
+            balanceTracker.nitrogenRoundingAllowance);
+    return 1;
+  }
+  if (balanceTracker.deltaN != 0.0) {
+    logTest("FAIL: nitrogen rounding residual %.17g was not zeroed\n",
+            balanceTracker.deltaN);
+    return 1;
+  }
+  return 0;
+}
+
 int run(void) {
   int status = 0;
 
@@ -168,6 +224,7 @@ int run(void) {
   status |= testElement(CARBON);
   status |= testElement(NITROGEN);
   status |= testBalancedStep();
+  status |= testNitrogenStockCorrection();
 
   climate = NULL;
   return status;

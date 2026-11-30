@@ -1356,16 +1356,39 @@ void ensureNonNegative(double *var, double minVal, const char *label) {
 //  stocks)
 void ensureNonNegativeStocks(void) {
 
+  double plantWoodC = envi.plantWoodC;
   ensureNonNegative(&(envi.plantWoodC), 0, "plantWoodC");
+  if (plantWoodC < 0.0 && envi.plantWoodC == 0.0) {
+    balanceTracker.nitrogenRoundingAllowance +=
+        fabs(plantWoodC) / params.woodCN;
+  }
+
+  double plantLeafC = envi.plantLeafC;
   ensureNonNegative(&(envi.plantLeafC), 0, "plantLeafC");
+  if (plantLeafC < 0.0 && envi.plantLeafC == 0.0) {
+    balanceTracker.nitrogenRoundingAllowance +=
+        fabs(plantLeafC) / params.leafCN;
+  }
 
   if (ctx.litterPool) {
     ensureNonNegative(&(envi.litterC), 0, "litterC");
   }
 
   ensureNonNegative(&(envi.soilC), 0, "soilC");
+
+  double coarseRootC = envi.coarseRootC;
   ensureNonNegative(&(envi.coarseRootC), 0, "coarseRootC");
+  if (coarseRootC < 0.0 && envi.coarseRootC == 0.0) {
+    balanceTracker.nitrogenRoundingAllowance +=
+        fabs(coarseRootC) / params.woodCN;
+  }
+
+  double fineRootC = envi.fineRootC;
   ensureNonNegative(&(envi.fineRootC), 0, "fineRootC");
+  if (fineRootC < 0.0 && envi.fineRootC == 0.0) {
+    balanceTracker.nitrogenRoundingAllowance +=
+        fabs(fineRootC) / params.fineRootCN;
+  }
   ensureNonNegative(&(envi.soilWater), 0, "soilWater");
 
   /* In the case of snow, the model has very different behavior for a snow pack
