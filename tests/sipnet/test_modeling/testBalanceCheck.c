@@ -1,9 +1,12 @@
 #include <math.h>
+#include <stdbool.h>
 
 #include "utils/tUtils.h"
 #include "utils/exitHandler.c"
 #include "sipnet/balance.h"
 #include "sipnet/state.h"
+
+void ensureNonNegativeStocks(void);
 
 // Unit tests for the pass/fail decision in checkBalance(). The tracker is set
 // up so that the pool delta alone produces the requested residual, with the
@@ -18,13 +21,11 @@ static void setResidual(Element element, double residual) {
   if (element == CARBON) {
     balanceTracker.preTotalC = 0.0;
     balanceTracker.postTotalC = residual;
-    balanceTracker.finalC = residual;
     balanceTracker.inputsC = 2.0;
     balanceTracker.outputsC = 2.0;
   } else {
     balanceTracker.preTotalN = 0.0;
     balanceTracker.postTotalN = residual;
-    balanceTracker.finalN = residual;
     balanceTracker.inputsN = 2.0;
     balanceTracker.outputsN = 2.0;
   }
@@ -83,18 +84,20 @@ static int expectPass(Element element, double residual, const char *label) {
 
 static int testElement(Element element) {
   int status = 0;
-  double justBelow = nextafter(EPS, 0.0);
+  double justBelow = nextafter(BALANCE_TOLERANCE, 0.0);
 
   // Balanced and below-threshold residuals are numerical noise
   status |= expectPass(element, 0.0, "zero");
-  status |= expectPass(element, 0.5 * EPS, "half-EPS positive");
-  status |= expectPass(element, -0.5 * EPS, "half-EPS negative");
-  status |= expectPass(element, justBelow, "just-below-EPS positive");
-  status |= expectPass(element, -justBelow, "just-below-EPS negative");
+  status |=
+      expectPass(element, 0.5 * BALANCE_TOLERANCE, "half-tolerance positive");
+  status |=
+      expectPass(element, -0.5 * BALANCE_TOLERANCE, "half-tolerance negative");
+  status |= expectPass(element, justBelow, "just-below-tolerance positive");
+  status |= expectPass(element, -justBelow, "just-below-tolerance negative");
 
   // At and above the threshold, in both directions
-  status |= expectFatal(element, EPS, "at-EPS positive");
-  status |= expectFatal(element, -EPS, "at-EPS negative");
+  status |= expectFatal(element, BALANCE_TOLERANCE, "at-tolerance positive");
+  status |= expectFatal(element, -BALANCE_TOLERANCE, "at-tolerance negative");
   status |= expectFatal(element, 1e-3, "large positive");
   status |= expectFatal(element, -1e-3, "large negative");
 
@@ -108,14 +111,14 @@ static int testElement(Element element) {
 
 static int testResidualPredicate(void) {
   int status = 0;
-  double justBelow = nextafter(EPS, 0.0);
+  double justBelow = nextafter(BALANCE_TOLERANCE, 0.0);
 
   status |= balanceResidualFailed(0.0) != 0;
   status |= balanceResidualFailed(-0.0) != 0;
   status |= balanceResidualFailed(justBelow) != 0;
   status |= balanceResidualFailed(-justBelow) != 0;
-  status |= balanceResidualFailed(EPS) != 1;
-  status |= balanceResidualFailed(-EPS) != 1;
+  status |= balanceResidualFailed(BALANCE_TOLERANCE) != 1;
+  status |= balanceResidualFailed(-BALANCE_TOLERANCE) != 1;
   status |= balanceResidualFailed(NAN) != 1;
   status |= balanceResidualFailed(INFINITY) != 1;
   status |= balanceResidualFailed(-INFINITY) != 1;
@@ -132,14 +135,11 @@ static int testBalancedStep(void) {
   initBalanceTracker();
   balanceTracker.preTotalC = 1000.0;
   balanceTracker.postTotalC = 1006.0;
-  balanceTracker.finalC = 1006.0;
   balanceTracker.inputsC = 10.0;
   balanceTracker.outputsC = 4.0;
   balanceTracker.preTotalN = 50.0;
-  balanceTracker.postTotalN = 49.5;
-  balanceTracker.finalN = 50.25;
-  balanceTracker.clampedN = 0.75;
-  balanceTracker.inputsN = 1.75;  // includes clamped
+  balanceTracker.postTotalN = 50.25;
+  balanceTracker.inputsN = 1.75;
   balanceTracker.outputsN = 1.5;
 
   really_exit = 0;
@@ -158,6 +158,59 @@ static int testBalancedStep(void) {
   return 0;
 }
 
+// A rounding-sized negative leaf stock is accepted by ensureNonNegativeStocks(),
+// and its C:N-weighted correction must be included in the nitrogen tolerance.
+static int testNitrogenStockCorrection(void) {
+  int jmp_rval;
+  initBalanceTracker();
+  ctx.nitrogenCycle = true;
+  ctx.litterPool = false;
+  params.leafCN = 0.01;
+  params.woodCN = 100.0;
+  params.fineRootCN = 40.0;
+
+  envi.plantWoodC = 0.0;
+  envi.plantLeafC = -0.5 * EPS;
+  envi.fineRootC = 0.0;
+  envi.coarseRootC = 0.0;
+  envi.soilC = 0.0;
+  envi.litterC = 0.0;
+  envi.soilWater = 0.0;
+  envi.soilOrgN = 0.0;
+  envi.litterN = 0.0;
+  envi.minN = 0.0;
+  envi.plantStorageN = 0.0;
+
+  updateBalanceTrackerPreUpdate();
+  ensureNonNegativeStocks();
+  updateBalanceTrackerPostUpdate();
+
+  really_exit = 0;
+  should_exit = 0;
+  exit_result = 1;
+  jmp_rval = setjmp(jump_env);
+  if (!jmp_rval) {
+    checkBalance();
+  }
+  test_assert(jmp_rval == 0);
+
+  if (!exit_result) {
+    logTest("FAIL: nitrogen stock correction exited unexpectedly\n");
+    return 1;
+  }
+  if (fabs(balanceTracker.nitrogenRoundingAllowance - 5e-7) > 1e-12) {
+    logTest("FAIL: nitrogen rounding allowance %.17g, expected 5e-7\n",
+            balanceTracker.nitrogenRoundingAllowance);
+    return 1;
+  }
+  if (balanceTracker.deltaN != 0.0) {
+    logTest("FAIL: nitrogen rounding residual %.17g was not zeroed\n",
+            balanceTracker.deltaN);
+    return 1;
+  }
+  return 0;
+}
+
 int run(void) {
   int status = 0;
 
@@ -171,6 +224,7 @@ int run(void) {
   status |= testElement(CARBON);
   status |= testElement(NITROGEN);
   status |= testBalancedStep();
+  status |= testNitrogenStockCorrection();
 
   climate = NULL;
   return status;
