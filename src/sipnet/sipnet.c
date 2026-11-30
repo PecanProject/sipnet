@@ -1356,6 +1356,8 @@ void ensureNonNegative(double *var, double minVal, const char *label) {
 //  stocks)
 void ensureNonNegativeStocks(void) {
 
+  balanceTracker.nitrogenRoundingAllowance = 0.0;
+
   double plantWoodC = envi.plantWoodC;
   ensureNonNegative(&(envi.plantWoodC), 0, "plantWoodC");
   if (plantWoodC < 0.0 && envi.plantWoodC == 0.0) {
