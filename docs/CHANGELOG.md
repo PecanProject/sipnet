@@ -32,6 +32,7 @@ sections to include in release notes:
   fertilizer events, NPP signs, nitrogen availability, and flooding. (#415)
 
 ### Fixed
+- Reject agronomic events after the final climate date with input-file error status 5 instead of silently skipping them. (#440)
 - Reject configuration keys longer than 255 alphanumeric characters before
   overflowing the normalization buffer. (#439)
 - Reject empty or oversized effective `FILE_PREFIX` values before constructing
