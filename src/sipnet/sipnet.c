@@ -1356,16 +1356,41 @@ void ensureNonNegative(double *var, double minVal, const char *label) {
 //  stocks)
 void ensureNonNegativeStocks(void) {
 
+  balanceTracker.nitrogenRoundingAllowance = 0.0;
+
+  double plantWoodC = envi.plantWoodC;
   ensureNonNegative(&(envi.plantWoodC), 0, "plantWoodC");
+  if (plantWoodC < 0.0 && envi.plantWoodC == 0.0) {
+    balanceTracker.nitrogenRoundingAllowance +=
+        fabs(plantWoodC) / params.woodCN;
+  }
+
+  double plantLeafC = envi.plantLeafC;
   ensureNonNegative(&(envi.plantLeafC), 0, "plantLeafC");
+  if (plantLeafC < 0.0 && envi.plantLeafC == 0.0) {
+    balanceTracker.nitrogenRoundingAllowance +=
+        fabs(plantLeafC) / params.leafCN;
+  }
 
   if (ctx.litterPool) {
     ensureNonNegative(&(envi.litterC), 0, "litterC");
   }
 
   ensureNonNegative(&(envi.soilC), 0, "soilC");
+
+  double coarseRootC = envi.coarseRootC;
   ensureNonNegative(&(envi.coarseRootC), 0, "coarseRootC");
+  if (coarseRootC < 0.0 && envi.coarseRootC == 0.0) {
+    balanceTracker.nitrogenRoundingAllowance +=
+        fabs(coarseRootC) / params.woodCN;
+  }
+
+  double fineRootC = envi.fineRootC;
   ensureNonNegative(&(envi.fineRootC), 0, "fineRootC");
+  if (fineRootC < 0.0 && envi.fineRootC == 0.0) {
+    balanceTracker.nitrogenRoundingAllowance +=
+        fabs(fineRootC) / params.fineRootCN;
+  }
   ensureNonNegative(&(envi.soilWater), 0, "soilWater");
 
   /* In the case of snow, the model has very different behavior for a snow pack
@@ -1802,15 +1827,12 @@ void updatePoolsAndBalance() {
   // correct for harvest termination
   checkForMortality();
 
-  // Calc total C and N after pool updates
-  updateBalanceTrackerPostUpdate();
-
-  // Verify none of our stocks have gone negative (set any that are to zero).
+  // Verify none of our stocks have gone negative; exits on a real violation,
+  // and zeroes values within rounding error of zero
   ensureNonNegativeStocks();
 
-  // Calc total C and N after non-negative check, and total system inputs and
-  // outputs
-  updateBalanceTrackerPostClamp();
+  // Calc total C and N after pool updates, and total system inputs and outputs
+  updateBalanceTrackerPostUpdate();
 
   // Perform balance check
   checkBalance();
