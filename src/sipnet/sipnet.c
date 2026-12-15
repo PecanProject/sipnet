@@ -1344,6 +1344,13 @@ void ensureNonNegative(double *var, double minVal, const char *label) {
   }
 }
 
+static double ensureNonNegativeAndGetCorrection(double *var,
+                                                const char *label) {
+  double original = *var;
+  ensureNonNegative(var, 0.0, label);
+  return original < 0.0 && *var == 0.0 ? -original : 0.0;
+}
+
 // Make sure all environment variables are positive after updating them:
 // Note: For some variables, there are checks elsewhere in the code to ensure
 // that fluxes don't make stocks go negative
@@ -1356,40 +1363,42 @@ void ensureNonNegative(double *var, double minVal, const char *label) {
 //  stocks)
 void ensureNonNegativeStocks(void) {
 
-  balanceTracker.nitrogenRoundingAllowance = 0.0;
+  balanceTracker.roundingCorrectionC = 0.0;
+  balanceTracker.roundingCorrectionN = 0.0;
 
-  double plantWoodC = envi.plantWoodC;
-  ensureNonNegative(&(envi.plantWoodC), 0, "plantWoodC");
-  if (plantWoodC < 0.0 && envi.plantWoodC == 0.0) {
-    balanceTracker.nitrogenRoundingAllowance +=
-        fabs(plantWoodC) / params.woodCN;
+  double correction =
+      ensureNonNegativeAndGetCorrection(&envi.plantWoodC, "plantWoodC");
+  balanceTracker.roundingCorrectionC += correction;
+  if (ctx.nitrogenCycle && correction != 0.0) {
+    balanceTracker.roundingCorrectionN += correction / params.woodCN;
   }
 
-  double plantLeafC = envi.plantLeafC;
-  ensureNonNegative(&(envi.plantLeafC), 0, "plantLeafC");
-  if (plantLeafC < 0.0 && envi.plantLeafC == 0.0) {
-    balanceTracker.nitrogenRoundingAllowance +=
-        fabs(plantLeafC) / params.leafCN;
+  correction =
+      ensureNonNegativeAndGetCorrection(&envi.plantLeafC, "plantLeafC");
+  balanceTracker.roundingCorrectionC += correction;
+  if (ctx.nitrogenCycle && correction != 0.0) {
+    balanceTracker.roundingCorrectionN += correction / params.leafCN;
   }
 
   if (ctx.litterPool) {
-    ensureNonNegative(&(envi.litterC), 0, "litterC");
+    balanceTracker.roundingCorrectionC +=
+        ensureNonNegativeAndGetCorrection(&envi.litterC, "litterC");
   }
 
-  ensureNonNegative(&(envi.soilC), 0, "soilC");
+  balanceTracker.roundingCorrectionC +=
+      ensureNonNegativeAndGetCorrection(&envi.soilC, "soilC");
 
-  double coarseRootC = envi.coarseRootC;
-  ensureNonNegative(&(envi.coarseRootC), 0, "coarseRootC");
-  if (coarseRootC < 0.0 && envi.coarseRootC == 0.0) {
-    balanceTracker.nitrogenRoundingAllowance +=
-        fabs(coarseRootC) / params.woodCN;
+  correction =
+      ensureNonNegativeAndGetCorrection(&envi.coarseRootC, "coarseRootC");
+  balanceTracker.roundingCorrectionC += correction;
+  if (ctx.nitrogenCycle && correction != 0.0) {
+    balanceTracker.roundingCorrectionN += correction / params.woodCN;
   }
 
-  double fineRootC = envi.fineRootC;
-  ensureNonNegative(&(envi.fineRootC), 0, "fineRootC");
-  if (fineRootC < 0.0 && envi.fineRootC == 0.0) {
-    balanceTracker.nitrogenRoundingAllowance +=
-        fabs(fineRootC) / params.fineRootCN;
+  correction = ensureNonNegativeAndGetCorrection(&envi.fineRootC, "fineRootC");
+  balanceTracker.roundingCorrectionC += correction;
+  if (ctx.nitrogenCycle && correction != 0.0) {
+    balanceTracker.roundingCorrectionN += correction / params.fineRootCN;
   }
   ensureNonNegative(&(envi.soilWater), 0, "soilWater");
 
@@ -1403,10 +1412,23 @@ void ensureNonNegativeStocks(void) {
 
   // Nitrogen cycle stocks
   // if (ctx.nitrogenCycle) {
-  ensureNonNegative(&envi.minN, 0, "minN");
-  ensureNonNegative(&envi.soilOrgN, 0, "soilOrgN");
-  ensureNonNegative(&envi.litterN, 0, "litterN");
-  ensureNonNegative(&envi.plantStorageN, 0, "plantStorageN");
+  correction = ensureNonNegativeAndGetCorrection(&envi.minN, "minN");
+  if (ctx.nitrogenCycle) {
+    balanceTracker.roundingCorrectionN += correction;
+  }
+  correction = ensureNonNegativeAndGetCorrection(&envi.soilOrgN, "soilOrgN");
+  if (ctx.nitrogenCycle) {
+    balanceTracker.roundingCorrectionN += correction;
+  }
+  correction = ensureNonNegativeAndGetCorrection(&envi.litterN, "litterN");
+  if (ctx.nitrogenCycle) {
+    balanceTracker.roundingCorrectionN += correction;
+  }
+  correction =
+      ensureNonNegativeAndGetCorrection(&envi.plantStorageN, "plantStorageN");
+  if (ctx.nitrogenCycle) {
+    balanceTracker.roundingCorrectionN += correction;
+  }
   //}
 }
 

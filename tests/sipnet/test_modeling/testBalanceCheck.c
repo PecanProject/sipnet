@@ -1,3 +1,4 @@
+#include <float.h>
 #include <math.h>
 #include <stdbool.h>
 
@@ -84,20 +85,15 @@ static int expectPass(Element element, double residual, const char *label) {
 
 static int testElement(Element element) {
   int status = 0;
-  double justBelow = nextafter(BALANCE_TOLERANCE, 0.0);
+  double tolerance = 8.0 * DBL_EPSILON * 4.0;
+  double justBelow = nextafter(tolerance, 0.0);
 
-  // Balanced and below-threshold residuals are numerical noise
+  // The tolerance scales with the magnitudes entering the balance calculation.
   status |= expectPass(element, 0.0, "zero");
-  status |=
-      expectPass(element, 0.5 * BALANCE_TOLERANCE, "half-tolerance positive");
-  status |=
-      expectPass(element, -0.5 * BALANCE_TOLERANCE, "half-tolerance negative");
   status |= expectPass(element, justBelow, "just-below-tolerance positive");
   status |= expectPass(element, -justBelow, "just-below-tolerance negative");
-
-  // At and above the threshold, in both directions
-  status |= expectFatal(element, BALANCE_TOLERANCE, "at-tolerance positive");
-  status |= expectFatal(element, -BALANCE_TOLERANCE, "at-tolerance negative");
+  status |= expectFatal(element, 2.0 * tolerance, "above-tolerance positive");
+  status |= expectFatal(element, -2.0 * tolerance, "above-tolerance negative");
   status |= expectFatal(element, 1e-3, "large positive");
   status |= expectFatal(element, -1e-3, "large negative");
 
@@ -111,17 +107,21 @@ static int testElement(Element element) {
 
 static int testResidualPredicate(void) {
   int status = 0;
-  double justBelow = nextafter(BALANCE_TOLERANCE, 0.0);
+  double tolerance = 1e-12;
+  double justBelow = nextafter(tolerance, 0.0);
 
-  status |= balanceResidualFailed(0.0) != 0;
-  status |= balanceResidualFailed(-0.0) != 0;
-  status |= balanceResidualFailed(justBelow) != 0;
-  status |= balanceResidualFailed(-justBelow) != 0;
-  status |= balanceResidualFailed(BALANCE_TOLERANCE) != 1;
-  status |= balanceResidualFailed(-BALANCE_TOLERANCE) != 1;
-  status |= balanceResidualFailed(NAN) != 1;
-  status |= balanceResidualFailed(INFINITY) != 1;
-  status |= balanceResidualFailed(-INFINITY) != 1;
+  status |= balanceResidualFailed(0.0, tolerance) != 0;
+  status |= balanceResidualFailed(-0.0, tolerance) != 0;
+  status |= balanceResidualFailed(justBelow, tolerance) != 0;
+  status |= balanceResidualFailed(-justBelow, tolerance) != 0;
+  status |= balanceResidualFailed(2.0 * tolerance, tolerance) != 1;
+  status |= balanceResidualFailed(-2.0 * tolerance, tolerance) != 1;
+  status |= balanceResidualFailed(NAN, tolerance) != 1;
+  status |= balanceResidualFailed(INFINITY, tolerance) != 1;
+  status |= balanceResidualFailed(-INFINITY, tolerance) != 1;
+  status |= balanceResidualFailed(0.0, NAN) != 1;
+  status |= balanceResidualFailed(0.0, INFINITY) != 1;
+  status |= balanceResidualFailed(0.0, -1.0) != 1;
 
   if (status) {
     logTest("FAIL: balanceResidualFailed() returned an unexpected result\n");
@@ -158,28 +158,30 @@ static int testBalancedStep(void) {
   return 0;
 }
 
-// A rounding-sized negative leaf stock is accepted by ensureNonNegativeStocks(),
-// and its C:N-weighted correction must be included in the nitrogen tolerance.
-static int testNitrogenStockCorrection(void) {
+// Rounding-sized negative stocks are explicitly accounted for in the balance.
+static int testStockCorrections(void) {
   int jmp_rval;
   initBalanceTracker();
   ctx.nitrogenCycle = true;
-  ctx.litterPool = false;
+  ctx.litterPool = true;
   params.leafCN = 0.01;
   params.woodCN = 100.0;
   params.fineRootCN = 40.0;
+  climate->length = 2.0;
+  envi = (Envi){0};
+  fluxes = (Fluxes){0};
 
-  envi.plantWoodC = 0.0;
+  envi.plantWoodC = -EPS;
   envi.plantLeafC = -0.5 * EPS;
-  envi.fineRootC = 0.0;
-  envi.coarseRootC = 0.0;
-  envi.soilC = 0.0;
-  envi.litterC = 0.0;
-  envi.soilWater = 0.0;
-  envi.soilOrgN = 0.0;
-  envi.litterN = 0.0;
-  envi.minN = 0.0;
-  envi.plantStorageN = 0.0;
+  envi.fineRootC = -0.25 * EPS;
+  envi.coarseRootC = -0.75 * EPS;
+  envi.soilC = -0.5 * EPS;
+  envi.litterC = -0.25 * EPS;
+  envi.soilWater = -0.5 * EPS;
+  envi.soilOrgN = -0.5 * EPS;
+  envi.litterN = -0.75 * EPS;
+  envi.minN = -0.25 * EPS;
+  envi.plantStorageN = -EPS;
 
   updateBalanceTrackerPreUpdate();
   ensureNonNegativeStocks();
@@ -198,14 +200,97 @@ static int testNitrogenStockCorrection(void) {
     logTest("FAIL: nitrogen stock correction exited unexpectedly\n");
     return 1;
   }
-  if (fabs(balanceTracker.nitrogenRoundingAllowance - 5e-7) > 1e-12) {
-    logTest("FAIL: nitrogen rounding allowance %.17g, expected 5e-7\n",
-            balanceTracker.nitrogenRoundingAllowance);
+  double expectedCarbonCorrection = 3.25 * EPS;
+  if (fabs(balanceTracker.roundingCorrectionC - expectedCarbonCorrection) >
+      1e-20) {
+    logTest("FAIL: carbon rounding correction %.17g, expected %.17g\n",
+            balanceTracker.roundingCorrectionC, expectedCarbonCorrection);
     return 1;
   }
-  if (balanceTracker.deltaN != 0.0) {
-    logTest("FAIL: nitrogen rounding residual %.17g was not zeroed\n",
-            balanceTracker.deltaN);
+  double expectedNitrogenCorrection =
+      1.75 * EPS / params.woodCN + 0.5 * EPS / params.leafCN +
+      0.25 * EPS / params.fineRootCN + 2.5 * EPS;
+  if (fabs(balanceTracker.roundingCorrectionN - expectedNitrogenCorrection) >
+      1e-20) {
+    logTest("FAIL: nitrogen rounding correction %.17g, expected %.17g\n",
+            balanceTracker.roundingCorrectionN, expectedNitrogenCorrection);
+    return 1;
+  }
+  // A real error must not be hidden by the magnitude of the correction.
+  for (int element = CARBON; element <= NITROGEN; ++element) {
+    for (int sign = -1; sign <= 1; sign += 2) {
+      double *post = element == CARBON ? &balanceTracker.postTotalC
+                                       : &balanceTracker.postTotalN;
+      double original = *post;
+      *post += sign * 0.1 * EPS;
+      should_exit = 1;
+      expected_code = EXIT_CODE_INTERNAL_ERROR;
+      exit_result = 1;
+      jmp_rval = setjmp(jump_env);
+      if (!jmp_rval) {
+        checkBalance();
+      }
+      *post = original;
+      if (jmp_rval != 1 || !exit_result) {
+        logTest("FAIL: correction masked a %s imbalance\n",
+                elementName(element));
+        return 1;
+      }
+    }
+  }
+  updateBalanceTrackerPreUpdate();
+  ensureNonNegativeStocks();
+  updateBalanceTrackerPostUpdate();
+  if (balanceTracker.roundingCorrectionC != 0.0 ||
+      balanceTracker.roundingCorrectionN != 0.0) {
+    logTest("FAIL: rounding corrections persisted into the next step\n");
+    return 1;
+  }
+  balanceTracker.postTotalN += 0.1 * EPS;
+  should_exit = 1;
+  expected_code = EXIT_CODE_INTERNAL_ERROR;
+  exit_result = 1;
+  jmp_rval = setjmp(jump_env);
+  if (!jmp_rval) {
+    checkBalance();
+  }
+  if (jmp_rval != 1 || !exit_result) {
+    logTest("FAIL: previous step's correction masked a nitrogen imbalance\n");
+    return 1;
+  }
+  climate->length = 1.0;
+  return 0;
+}
+
+static int testDisabledPools(void) {
+  initBalanceTracker();
+  ctx.nitrogenCycle = false;
+  ctx.litterPool = false;
+  envi = (Envi){0};
+  envi.plantLeafC = -0.5 * EPS;
+  envi.litterC = -0.25 * EPS;
+  envi.minN = -0.25 * EPS;
+  params.leafCN = 0.0;
+
+  updateBalanceTrackerPreUpdate();
+  ensureNonNegativeStocks();
+  updateBalanceTrackerPostUpdate();
+
+  if (balanceTracker.roundingCorrectionC != 0.5 * EPS ||
+      balanceTracker.roundingCorrectionN != 0.0 ||
+      envi.litterC != -0.25 * EPS || envi.minN != 0.0) {
+    logTest("FAIL: disabled pools affected rounding corrections\n");
+    return 1;
+  }
+  really_exit = 0;
+  should_exit = 0;
+  exit_result = 1;
+  int jmp_rval = setjmp(jump_env);
+  if (!jmp_rval) {
+    checkBalance();
+  }
+  if (jmp_rval != 0 || !exit_result) {
+    logTest("FAIL: carbon-only stock correction exited unexpectedly\n");
     return 1;
   }
   return 0;
@@ -224,7 +309,8 @@ int run(void) {
   status |= testElement(CARBON);
   status |= testElement(NITROGEN);
   status |= testBalancedStep();
-  status |= testNitrogenStockCorrection();
+  status |= testStockCorrections();
+  status |= testDisabledPools();
 
   climate = NULL;
   return status;

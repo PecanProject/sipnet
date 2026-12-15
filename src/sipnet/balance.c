@@ -1,5 +1,6 @@
 #include "balance.h"
 
+#include <float.h>
 #include <math.h>
 
 #include "common/context.h"
@@ -83,32 +84,39 @@ void initBalanceTracker(void) {
   // Checks
   balanceTracker.deltaC = 0.0;
   balanceTracker.deltaN = 0.0;
-  balanceTracker.nitrogenRoundingAllowance = 0.0;
+  balanceTracker.roundingCorrectionC = 0.0;
+  balanceTracker.roundingCorrectionN = 0.0;
 }
 
-int balanceResidualFailed(double residual) {
-  return !isfinite(residual) || fabs(residual) >= BALANCE_TOLERANCE;
+int balanceResidualFailed(double residual, double tolerance) {
+  return !isfinite(residual) || !isfinite(tolerance) || tolerance < 0.0 ||
+         fabs(residual) > tolerance;
 }
 
-int nitrogenBalanceResidualFailed(double residual) {
-  double tolerance =
-      BALANCE_TOLERANCE + balanceTracker.nitrogenRoundingAllowance;
-  return !isfinite(residual) || fabs(residual) >= tolerance;
+static double balanceRoundoffTolerance(double preTotal, double postTotal,
+                                       double inputs, double outputs,
+                                       double correction) {
+  // Allow for rounding in the pool and flux sums and in the residual itself.
+  // Scale each term first to avoid overflowing the sum of large finite values.
+  const double factor = 8.0 * DBL_EPSILON;
+  return factor * fabs(preTotal) + factor * fabs(postTotal) +
+         factor * fabs(inputs) + factor * fabs(outputs) +
+         factor * fabs(correction);
 }
 
-// %.17g round-trips a double, so differences near EPS remain visible even
-// when pool totals are large
 static void logBalanceFailure(const char *element, double residual,
                               double preTotal, double postTotal, double inputs,
-                              double outputs, double tolerance) {
+                              double outputs, double correction,
+                              double tolerance) {
   logInternalError("%s balance check failed: residual=%.17g (tolerance %g) at "
                    "year %d day %d time %.17g\n",
                    element, residual, tolerance, climate->year, climate->day,
                    climate->time);
   logInternalError("  %s pools: preTotal=%.17g postTotal=%.17g\n", element,
                    preTotal, postTotal);
-  logInternalError("  %s system: inputs=%.17g outputs=%.17g\n", element, inputs,
-                   outputs);
+  logInternalError("  %s system: inputs=%.17g outputs=%.17g "
+                   "roundingCorrection=%.17g\n",
+                   element, inputs, outputs, correction);
 }
 
 void checkBalance(void) {
@@ -117,41 +125,44 @@ void checkBalance(void) {
   double poolCDelta = balanceTracker.postTotalC - balanceTracker.preTotalC;
   // System delta
   double systemCDelta = balanceTracker.inputsC - balanceTracker.outputsC;
-  balanceTracker.deltaC = poolCDelta - systemCDelta;
+  balanceTracker.deltaC =
+      poolCDelta - systemCDelta - balanceTracker.roundingCorrectionC;
 
   // NITROGEN
   // Pool delta
   double poolNDelta = balanceTracker.postTotalN - balanceTracker.preTotalN;
   // System delta
   double systemNDelta = balanceTracker.outputsN - balanceTracker.inputsN;
-  balanceTracker.deltaN = poolNDelta + systemNDelta;
+  balanceTracker.deltaN =
+      poolNDelta + systemNDelta - balanceTracker.roundingCorrectionN;
 
-  // Finite residuals within tolerance are numerical noise; zero them to avoid
-  // weird negative-zero issues. NaN and infinity fail this test and are kept.
-  if (fabs(balanceTracker.deltaC) < BALANCE_TOLERANCE) {
-    balanceTracker.deltaC = 0.0;
-  }
-  double nitrogenTolerance =
-      BALANCE_TOLERANCE + balanceTracker.nitrogenRoundingAllowance;
-  if (fabs(balanceTracker.deltaN) < nitrogenTolerance) {
-    balanceTracker.deltaN = 0.0;
-  }
+  double carbonTolerance = balanceRoundoffTolerance(
+      balanceTracker.preTotalC, balanceTracker.postTotalC,
+      balanceTracker.inputsC, balanceTracker.outputsC,
+      balanceTracker.roundingCorrectionC);
+  double nitrogenTolerance = balanceRoundoffTolerance(
+      balanceTracker.preTotalN, balanceTracker.postTotalN,
+      balanceTracker.inputsN, balanceTracker.outputsN,
+      balanceTracker.roundingCorrectionN);
 
   int err = 0;
-  if (balanceResidualFailed(balanceTracker.deltaC)) {
+  if (balanceResidualFailed(balanceTracker.deltaC, carbonTolerance)) {
     err = 1;
     logBalanceFailure("Carbon", balanceTracker.deltaC, balanceTracker.preTotalC,
                       balanceTracker.postTotalC, balanceTracker.inputsC,
-                      balanceTracker.outputsC, BALANCE_TOLERANCE);
+                      balanceTracker.outputsC,
+                      balanceTracker.roundingCorrectionC, carbonTolerance);
+  } else {
+    balanceTracker.deltaC = 0.0;
   }
-  if (nitrogenBalanceResidualFailed(balanceTracker.deltaN)) {
+  if (balanceResidualFailed(balanceTracker.deltaN, nitrogenTolerance)) {
     err = 1;
-    double nitrogenTolerance =
-        BALANCE_TOLERANCE + balanceTracker.nitrogenRoundingAllowance;
     logBalanceFailure("Nitrogen", balanceTracker.deltaN,
                       balanceTracker.preTotalN, balanceTracker.postTotalN,
                       balanceTracker.inputsN, balanceTracker.outputsN,
-                      nitrogenTolerance);
+                      balanceTracker.roundingCorrectionN, nitrogenTolerance);
+  } else {
+    balanceTracker.deltaN = 0.0;
   }
   if (err) {
     logInternalError("Exiting\n");
