@@ -32,6 +32,8 @@ sections to include in release notes:
   fertilizer events, NPP signs, nitrogen availability, and flooding. (#415)
 
 ### Fixed
+- Prevent a crash during calculated leaf-on or leaf-off when events are
+  disabled with `--no-events` or `EVENTS=0`. (#447)
 - Reject configuration keys longer than 255 alphanumeric characters before
   overflowing the normalization buffer. (#439)
 - Reject empty or oversized effective `FILE_PREFIX` values before constructing

@@ -1862,7 +1862,9 @@ void updateState(void) {
   ///////////////////////
   // 4. Write to events file
   // Write all of today's events, after all limitations are checked
-  writeEventsOut();
+  if (ctx.events) {
+    writeEventsOut();
+  }
 }
 
 // See sipnet.h
