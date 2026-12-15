@@ -8,6 +8,7 @@
 #include "sipnet/state.h"
 
 void ensureNonNegativeStocks(void);
+void updateMainPools(void);
 
 // Unit tests for the pass/fail decision in checkBalance(). The tracker is set
 // up so that the pool delta alone produces the requested residual, with the
@@ -296,6 +297,62 @@ static int testDisabledPools(void) {
   return 0;
 }
 
+static int testCancellingPools(void) {
+  initBalanceTracker();
+  ctx.nitrogenCycle = false;
+  ctx.litterPool = false;
+  envi = (Envi){0};
+  fluxes = (Fluxes){0};
+  climate->length = 1.0;
+  envi.plantWoodC = 1000.0;
+  envi.plantCAccountingDelta = -999.0;
+  envi.plantLeafC = 0.1;
+  envi.fineRootC = 0.1;
+  envi.soilC = 0.1;
+  fluxes.rVeg = 0.1;
+
+  updateBalanceTrackerPreUpdate();
+  updateMainPools();
+  updateBalanceTrackerPostUpdate();
+
+  double residual = balanceTracker.postTotalC - balanceTracker.preTotalC +
+                    balanceTracker.outputsC;
+  double oldTolerance = 8.0 * DBL_EPSILON *
+                        (fabs(balanceTracker.preTotalC) +
+                         fabs(balanceTracker.postTotalC) +
+                         fabs(balanceTracker.outputsC));
+  if (fabs(residual) <= oldTolerance) {
+    logTest("FAIL: cancelling pools did not reproduce the roundoff failure\n");
+    return 1;
+  }
+
+  really_exit = 0;
+  should_exit = 0;
+  exit_result = 1;
+  int jmp_rval = setjmp(jump_env);
+  if (!jmp_rval) {
+    checkBalance();
+  }
+  if (jmp_rval != 0 || !exit_result) {
+    logTest("FAIL: cancelling carbon pools caused a balance failure\n");
+    return 1;
+  }
+
+  balanceTracker.postTotalC += 1e-6;
+  should_exit = 1;
+  expected_code = EXIT_CODE_INTERNAL_ERROR;
+  exit_result = 1;
+  jmp_rval = setjmp(jump_env);
+  if (!jmp_rval) {
+    checkBalance();
+  }
+  if (jmp_rval != 1 || !exit_result) {
+    logTest("FAIL: cancelling carbon pools masked an imbalance\n");
+    return 1;
+  }
+  return 0;
+}
+
 int run(void) {
   int status = 0;
 
@@ -311,6 +368,7 @@ int run(void) {
   status |= testBalancedStep();
   status |= testStockCorrections();
   status |= testDisabledPools();
+  status |= testCancellingPools();
 
   climate = NULL;
   return status;

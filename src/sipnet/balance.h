@@ -12,12 +12,16 @@ typedef struct BalanceTrackerStruct {
   // Carbon balance
   double preTotalC;
   double postTotalC;
+  double prePoolRoundoffC;
+  double postPoolRoundoffC;
   double inputsC;
   double outputsC;
 
   // Nitrogen balance
   double preTotalN;
   double postTotalN;
+  double prePoolRoundoffN;
+  double postPoolRoundoffN;
   double inputsN;
   double outputsN;
 

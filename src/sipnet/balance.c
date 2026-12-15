@@ -11,6 +11,8 @@
 // Definition of global balance tracker struct
 BalanceTracker balanceTracker;
 
+static const double roundoffFactor = 8.0 * DBL_EPSILON;
+
 void getMassTotals(double *carbon, double *nitrogen) {
   *carbon = (envi.plantWoodC + envi.plantCAccountingDelta) + envi.plantLeafC +
             envi.fineRootC + envi.coarseRootC + envi.soilC;
@@ -30,14 +32,43 @@ void getMassTotals(double *carbon, double *nitrogen) {
   }
 }
 
+static void getPoolRoundoff(double *carbon, double *nitrogen) {
+  // Scale each operand before summing to avoid overflow for large pools.
+  *carbon = roundoffFactor * fabs(envi.plantWoodC) +
+            roundoffFactor * fabs(envi.plantCAccountingDelta) +
+            roundoffFactor * fabs(envi.plantLeafC) +
+            roundoffFactor * fabs(envi.fineRootC) +
+            roundoffFactor * fabs(envi.coarseRootC) +
+            roundoffFactor * fabs(envi.soilC);
+  if (ctx.litterPool) {
+    *carbon += roundoffFactor * fabs(envi.litterC);
+  }
+
+  *nitrogen = 0.0;
+  if (ctx.nitrogenCycle) {
+    *nitrogen = roundoffFactor * fabs(envi.plantWoodC / params.woodCN) +
+                roundoffFactor * fabs(envi.plantLeafC / params.leafCN) +
+                roundoffFactor * fabs(envi.fineRootC / params.fineRootCN) +
+                roundoffFactor * fabs(envi.coarseRootC / params.woodCN) +
+                roundoffFactor * fabs(envi.soilOrgN) +
+                roundoffFactor * fabs(envi.litterN) +
+                roundoffFactor * fabs(envi.minN) +
+                roundoffFactor * fabs(envi.plantStorageN);
+  }
+}
+
 void updateBalanceTrackerPreUpdate(void) {
   // Set the pre-update pool totals
   getMassTotals(&balanceTracker.preTotalC, &balanceTracker.preTotalN);
+  getPoolRoundoff(&balanceTracker.prePoolRoundoffC,
+                  &balanceTracker.prePoolRoundoffN);
 }
 
 void updateBalanceTrackerPostUpdate(void) {
   // Set the post-update pool totals
   getMassTotals(&balanceTracker.postTotalC, &balanceTracker.postTotalN);
+  getPoolRoundoff(&balanceTracker.postPoolRoundoffC,
+                  &balanceTracker.postPoolRoundoffN);
 
   // Calculate the system inputs and outputs
   // CARBON
@@ -74,6 +105,10 @@ void initBalanceTracker(void) {
   balanceTracker.postTotalC = 0.0;
   balanceTracker.preTotalN = 0.0;
   balanceTracker.postTotalN = 0.0;
+  balanceTracker.prePoolRoundoffC = 0.0;
+  balanceTracker.postPoolRoundoffC = 0.0;
+  balanceTracker.prePoolRoundoffN = 0.0;
+  balanceTracker.postPoolRoundoffN = 0.0;
 
   // System I/O
   balanceTracker.inputsC = 0.0;
@@ -93,15 +128,12 @@ int balanceResidualFailed(double residual, double tolerance) {
          fabs(residual) > tolerance;
 }
 
-static double balanceRoundoffTolerance(double preTotal, double postTotal,
+static double balanceRoundoffTolerance(double prePool, double postPool,
                                        double inputs, double outputs,
                                        double correction) {
   // Allow for rounding in the pool and flux sums and in the residual itself.
-  // Scale each term first to avoid overflowing the sum of large finite values.
-  const double factor = 8.0 * DBL_EPSILON;
-  return factor * fabs(preTotal) + factor * fabs(postTotal) +
-         factor * fabs(inputs) + factor * fabs(outputs) +
-         factor * fabs(correction);
+  return prePool + postPool + roundoffFactor * fabs(inputs) +
+         roundoffFactor * fabs(outputs) + roundoffFactor * fabs(correction);
 }
 
 static void logBalanceFailure(const char *element, double residual,
@@ -137,11 +169,11 @@ void checkBalance(void) {
       poolNDelta + systemNDelta - balanceTracker.roundingCorrectionN;
 
   double carbonTolerance = balanceRoundoffTolerance(
-      balanceTracker.preTotalC, balanceTracker.postTotalC,
+      balanceTracker.prePoolRoundoffC, balanceTracker.postPoolRoundoffC,
       balanceTracker.inputsC, balanceTracker.outputsC,
       balanceTracker.roundingCorrectionC);
   double nitrogenTolerance = balanceRoundoffTolerance(
-      balanceTracker.preTotalN, balanceTracker.postTotalN,
+      balanceTracker.prePoolRoundoffN, balanceTracker.postPoolRoundoffN,
       balanceTracker.inputsN, balanceTracker.outputsN,
       balanceTracker.roundingCorrectionN);
 
