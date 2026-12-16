@@ -326,9 +326,6 @@ def load_events_table(path: Path, output_data: LoadedSipnetData) -> LoadedEvents
     usecols=[0, 1, 2],
   )
 
-  if frame.empty:
-    fail(f"Events file {path} contains a header but no data rows.")
-
   actual_headers = tuple(str(column).strip().lower() for column in frame.columns[:3])
   if actual_headers != EVENT_COLUMN_NAMES:
     fail(

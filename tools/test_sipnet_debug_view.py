@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 from __future__ import annotations
 
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -80,6 +81,18 @@ class SipnetDebugViewTests(unittest.TestCase):
   def test_load_debug_tables_path_is_prefix(self) -> None:
     loaded = sipnet_debug_view.load_debug_tables(SAMPLE_DEBUG_PREFIX)
     self.assertEqual(loaded.path, SAMPLE_DEBUG_PREFIX)
+
+  def test_header_only_events_file_has_no_overlays(self) -> None:
+    loaded = sipnet_debug_view.load_debug_tables(SAMPLE_DEBUG_PREFIX)
+    with tempfile.TemporaryDirectory() as tmpdir:
+      events = Path(tmpdir) / "events.out"
+      events.write_text("year day type\n", encoding="utf-8")
+      args = sipnet_debug_view.build_arg_parser().parse_args(["--events-file", str(events)])
+
+      loaded_events, selected = sipnet_debug_view.load_initial_events(args, loaded)
+
+      self.assertTrue(loaded_events.frame.empty)
+      self.assertEqual(selected, [])
 
 
 if __name__ == "__main__":

@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 from __future__ import annotations
 
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -41,6 +42,31 @@ class SipnetViewTests(unittest.TestCase):
     loaded_events = sipnet_view.load_events_table(RUSSELL_1_EVENTS, loaded_output)
     self.assertIn("leafon", loaded_events.event_types)
     self.assertIn("irrig", loaded_events.event_types)
+
+  def test_load_initial_events_accepts_header_only_sibling(self) -> None:
+    with tempfile.TemporaryDirectory() as tmpdir:
+      output = Path(tmpdir) / "sipnet.out"
+      output.write_text("year day time soilWater\n2016 1 0 3.34\n", encoding="utf-8")
+      events = output.with_name("events.out")
+      events.write_text("year day type param_name=delta[,param_name=delta,...]\n", encoding="utf-8")
+
+      args = sipnet_view.build_arg_parser().parse_args([])
+      loaded = sipnet_view.load_output_table(output)
+      loaded_events, selected = sipnet_view.load_initial_events(args, loaded)
+
+      self.assertTrue(loaded_events.frame.empty)
+      self.assertEqual(loaded_events.event_types, [])
+      self.assertEqual(loaded_events.event_colors, {})
+      self.assertEqual(selected, [])
+
+  def test_reject_invalid_event_headers(self) -> None:
+    with tempfile.TemporaryDirectory() as tmpdir:
+      events = Path(tmpdir) / "events.out"
+      for content in ("", "year day\n", "year day time\n", "2016 1 irrig\n"):
+        with self.subTest(content=content):
+          events.write_text(content, encoding="utf-8")
+          with self.assertRaisesRegex(ValueError, "required event header"):
+            sipnet_view.find_events_header_row(events)
 
   def test_add_derived_column_appends_plot_column(self) -> None:
     loaded_output = sipnet_view.load_output_table(RUSSELL_1_OUTPUT)
