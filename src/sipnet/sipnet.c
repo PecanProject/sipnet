@@ -13,6 +13,7 @@
 #include <string.h>
 #include <stdlib.h>
 #include <math.h>
+#include <float.h>
 
 #include "common/context.h"
 #include "common/exitCodes.h"
@@ -835,13 +836,13 @@ void calcLeafOnOffFluxes(void) {
 // calculate total rain and snowfall (cm water equiv./day)
 // also, immediate evaporation (from interception) (cm/day)
 void calcPrecip(double *rain, double *snowFall, double *immedEvap, double lai) {
-  // below freezing -> precip falls as snow
-  if (climate->tair <= 0) {
+  // At or below freezing, precipitation falls as snow only if snow is enabled.
+  if (ctx.snow && climate->tair <= 0) {
     *snowFall = climate->precip / climate->length;
     *rain = 0;
   }
 
-  // above freezing -> precip falls as rain
+  // Above freezing or with snow disabled, precipitation falls as rain.
   else {
     *snowFall = 0;
     *rain = climate->precip / climate->length;
@@ -1091,12 +1092,12 @@ void vegResp2(double *folResp, double *woodResp, double *growthResp,
   }
 }
 
-// ensure that the allocation to wood + leaves + fine roots < 1,
+// ensure that the allocation to wood + leaves + fine roots <= 1,
 // calculate coarse root allocation as:
 //   coarse = 1 - leaf - wood - fine, making sum(params) = 1
 // require:
 //   0 < leaf, wood, fine root < 1 individually
-//   coarse root > 0 which enforces leaf + wood + fine root < 1
+//   coarse root >= 0 which enforces leaf + wood + fine root <= 1
 void ensureAllocation(void) {
   if (!isfinite(params.leafAllocation) || !isfinite(params.woodAllocation) ||
       !isfinite(params.fineRootAllocation)) {
@@ -1108,17 +1109,22 @@ void ensureAllocation(void) {
   }
 
   // :: from [3], root model description
-  params.coarseRootAllocation = 1 - params.leafAllocation -
-                                params.woodAllocation -
-                                params.fineRootAllocation;
+  params.coarseRootAllocation =
+      1 - (params.leafAllocation + params.woodAllocation +
+           params.fineRootAllocation);
+  // Decimal fractions summing to one can round to the next double above one.
+  if (params.coarseRootAllocation < 0.0 &&
+      params.coarseRootAllocation >= -4 * DBL_EPSILON) {
+    params.coarseRootAllocation = 0.0;
+  }
 
   if ((params.leafAllocation <= 0.0) || (params.leafAllocation >= 1.0) ||
       (params.woodAllocation <= 0.0) || (params.woodAllocation >= 1.0) ||
       (params.fineRootAllocation <= 0.0) ||
       (params.fineRootAllocation >= 1.0) ||
-      (params.coarseRootAllocation <= 0.0)) {
+      (params.coarseRootAllocation < 0.0)) {
     logError("NPP allocation parameters must each be in (0, 1) and sum to "
-             "less than 1: leafAllocation=%.17g, woodAllocation=%.17g, "
+             "at most 1: leafAllocation=%.17g, woodAllocation=%.17g, "
              "fineRootAllocation=%.17g\n",
              params.leafAllocation, params.woodAllocation,
              params.fineRootAllocation);
@@ -1362,14 +1368,7 @@ void ensureNonNegativeStocks(void) {
   ensureNonNegative(&(envi.coarseRootC), 0, "coarseRootC");
   ensureNonNegative(&(envi.fineRootC), 0, "fineRootC");
   ensureNonNegative(&(envi.soilWater), 0, "soilWater");
-
-  /* In the case of snow, the model has very different behavior for a snow pack
-     of 0 vs. a snow pack of slightly greater than 0 (e.g. no soil evaporation
-     if snow > 0). Thus, to avoid large errors due to small rounding errors,
-     we'll set snow = 0 any time it falls below TINY, the assumption being that
-     if snow < TINY, then it was really supposed to be 0, but isn't because of
-     rounding errors.*/
-  ensureNonNegative(&(envi.snow), TINY, "snow");
+  ensureNonNegative(&(envi.snow), 0, "snow");
 
   // Nitrogen cycle stocks
   // if (ctx.nitrogenCycle) {
@@ -1797,18 +1796,21 @@ void updatePoolsAndBalance() {
   // correct for harvest termination
   checkForMortality();
 
-  // Calc total C, N, and water after pool updates
-  updateBalanceTrackerPostUpdate();
-
-  // Verify none of our stocks have gone negative (set any that are to zero).
+  // Verify none of our stocks have gone negative; exits on a real violation,
+  // and zeroes values within rounding error of zero
   ensureNonNegativeStocks();
 
-  // Calc total C, N, and water after non-negative check, and total system
-  // inputs and outputs
-  updateBalanceTrackerPostClamp();
+  // Calculate pool totals and external fluxes for C, N, and water
+  updateBalanceTrackerPostUpdate();
 
   // Perform balance check
   checkBalance();
+
+  // Trace snow counts toward water balance but must not suppress soil
+  // evaporation on the next timestep. TINY exceeds BALANCE_TOLERANCE.
+  if (envi.snow < TINY) {
+    envi.snow = 0.0;
+  }
 }
 
 // ////////////////////////// //
@@ -1984,6 +1986,16 @@ void runModelOutput(FILE *out, DebugLogFiles *debugLogFiles,
       restartNoteProcessedClimateStep(climate);
     }
     climate = climate->nextClim;
+  }
+
+  // No later climate step can catch an event still pending at end of input.
+  EventNode *pendingEvent = getCurrentEvent();
+  if (ctx.events && pendingEvent != NULL) {
+    logError("Agronomic event found for year: %d day: %d that does not "
+             "have a corresponding record in the climate file "
+             "(end of climate data)\n",
+             pendingEvent->year, pendingEvent->day);
+    exit(EXIT_CODE_INPUT_FILE_ERROR);
   }
 
   if (outputItems != NULL) {

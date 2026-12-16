@@ -88,6 +88,21 @@ int checkWater(void) {
   return status;
 }
 
+int testTraceSnow(void) {
+  // A small snowfall must balance even though the snowpack is then cleared.
+  envi.snow = 0.0;
+  fluxes = (Fluxes){0};
+  fluxes.snowFall = 0.5 * TINY / climate->length;
+  updatePoolsAndBalance();
+
+  if (envi.snow != 0.0 || balanceTracker.deltaWater != 0.0) {
+    logTest("Unexpected trace snow %g or water residual %g\n", envi.snow,
+            balanceTracker.deltaWater);
+    return 1;
+  }
+  return 0;
+}
+
 int testBalanceSimple(void) {
   logTest("Starting testBalanceSimple()\n");
   int status = 0;
@@ -195,6 +210,9 @@ int run(void) {
 
   ModelParams *modelParams;
   setupTests(&modelParams);
+
+  status |= testTraceSnow();
+  reset();
 
   status |= testBalanceSimple();
   reset();
