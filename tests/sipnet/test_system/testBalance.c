@@ -7,6 +7,7 @@
 // For help with debugging failures
 #define DEBUG_C 0
 #define DEBUG_N 0
+#define DEBUG_W 0
 #define DO_OUTPUT 0
 #define OUTPUT_FILE "balance.out"
 
@@ -74,6 +75,34 @@ int checkNitrogen(void) {
   return status;
 }
 
+int checkWater(void) {
+  validateContext();
+
+  int status = 0;
+  if (balanceResidualFailed(balanceTracker.deltaWater)) {
+    status = 1;
+    logTest("water balance check delta %8.5f (Y %d D %d T %4.2f)\n",
+            balanceTracker.deltaWater, climate->year, climate->day,
+            climate->time);
+  }
+  return status;
+}
+
+int testTraceSnow(void) {
+  // A small snowfall must balance even though the snowpack is then cleared.
+  envi.snow = 0.0;
+  fluxes = (Fluxes){0};
+  fluxes.snowFall = 0.5 * TINY / climate->length;
+  updatePoolsAndBalance();
+
+  if (envi.snow != 0.0 || balanceTracker.deltaWater != 0.0) {
+    logTest("Unexpected trace snow %g or water residual %g\n", envi.snow,
+            balanceTracker.deltaWater);
+    return 1;
+  }
+  return 0;
+}
+
 int testBalanceSimple(void) {
   logTest("Starting testBalanceSimple()\n");
   int status = 0;
@@ -83,6 +112,7 @@ int testBalanceSimple(void) {
 
   status |= checkCarbon();
   status |= checkNitrogen();
+  status |= checkWater();
 
   return status;
 }
@@ -98,6 +128,7 @@ int testBalanceLeaf(void) {
 
     status |= checkCarbon();
     status |= checkNitrogen();
+    status |= checkWater();
 
     climate = climate->nextClim;
   }
@@ -120,6 +151,7 @@ int testBalanceLeafNegativeLeafOnN(void) {
 
     status |= checkCarbon();
     status |= checkNitrogen();
+    status |= checkWater();
 
     climate = climate->nextClim;
   }
@@ -143,6 +175,7 @@ int testBalanceLeafEvents(void) {
 
     status |= checkCarbon();
     status |= checkNitrogen();
+    status |= checkWater();
 
     climate = climate->nextClim;
   }
@@ -164,6 +197,7 @@ int testBalanceNoLitterPool(void) {
     // No nitrogen with no litter pool, but this is a good check that we
     // aren't mishandling the case
     status |= checkNitrogen();
+    status |= checkWater();
 
     climate = climate->nextClim;
   }
@@ -176,6 +210,9 @@ int run(void) {
 
   ModelParams *modelParams;
   setupTests(&modelParams);
+
+  status |= testTraceSnow();
+  reset();
 
   status |= testBalanceSimple();
   reset();
@@ -264,5 +301,15 @@ void dumpState(void) {
           fluxes.leafLitter * len / params.leafCN,
           fluxes.fineRootLoss * len / params.fineRootCN,
           fluxes.coarseRootLoss * len / params.woodCN);
+#endif
+#if DEBUG_W
+  logTest("preW %10.6f postW %10.6f inW %10.6f outW %10.6f pDelta %10.6f "
+          "sDelta %10.6f delta %10.6f\n",
+          balanceTracker.preTotalWater, balanceTracker.postTotalWater,
+          balanceTracker.inputsWater, balanceTracker.outputsWater,
+          balanceTracker.postTotalWater - balanceTracker.preTotalWater,
+          balanceTracker.inputsWater - balanceTracker.outputsWater,
+          balanceTracker.deltaWater);
+  logTest("  W:        soil %10.6f snow %10.6f\n", envi.soilWater, envi.snow);
 #endif
 }

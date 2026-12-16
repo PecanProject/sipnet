@@ -443,7 +443,7 @@ void outputHeader(FILE *out) {
   fprintf(out,
           "fluxestranspiration     minN  soilOrgN    litterN  "
           "plantStorageN       n2o nLeaching  nFixation  nUptake      ch4  "
-          "nppStorage        lai\n");
+          "nppStorage        lai  bcdeltaC  bcdeltaN  bcdeltaW\n");
 }
 
 /*!
@@ -472,8 +472,9 @@ void outputState(FILE *out, int year, int day, double time) {
   fprintf(out, "%9.6f %9.4f %10.4f %8.4f %8.4f", trackers.n2o,
           trackers.nLeaching, trackers.nFixation, trackers.nUptake,
           trackers.methane);
-  fprintf(out, "%12.4f %10.4f\n", envi.plantCAccountingDelta,
-          envi.plantLeafC / params.leafCSpWt);
+  fprintf(out, "%12.4f %10.4f %9.5f %9.5f %9.5f\n", envi.plantCAccountingDelta,
+          envi.plantLeafC / params.leafCSpWt, balanceTracker.deltaC,
+          balanceTracker.deltaN, balanceTracker.deltaWater);
 }
 
 // de-allocate space used for climate linked list
@@ -1367,14 +1368,7 @@ void ensureNonNegativeStocks(void) {
   ensureNonNegative(&(envi.coarseRootC), 0, "coarseRootC");
   ensureNonNegative(&(envi.fineRootC), 0, "fineRootC");
   ensureNonNegative(&(envi.soilWater), 0, "soilWater");
-
-  /* In the case of snow, the model has very different behavior for a snow pack
-     of 0 vs. a snow pack of slightly greater than 0 (e.g. no soil evaporation
-     if snow > 0). Thus, to avoid large errors due to small rounding errors,
-     we'll set snow = 0 any time it falls below TINY, the assumption being that
-     if snow < TINY, then it was really supposed to be 0, but isn't because of
-     rounding errors.*/
-  ensureNonNegative(&(envi.snow), TINY, "snow");
+  ensureNonNegative(&(envi.snow), 0, "snow");
 
   // Nitrogen cycle stocks
   // if (ctx.nitrogenCycle) {
@@ -1777,7 +1771,7 @@ void checkForMortality(void) {
 }
 
 void updatePoolsAndBalance() {
-  // Calc total C and N before pool updates
+  // Calc total C, N, and water before pool updates
   updateBalanceTrackerPreUpdate();
 
   // Update pools for fluxes from events
@@ -1806,11 +1800,17 @@ void updatePoolsAndBalance() {
   // and zeroes values within rounding error of zero
   ensureNonNegativeStocks();
 
-  // Calc total C and N after pool updates, and total system inputs and outputs
+  // Calculate pool totals and external fluxes for C, N, and water
   updateBalanceTrackerPostUpdate();
 
   // Perform balance check
   checkBalance();
+
+  // Trace snow counts toward water balance but must not suppress soil
+  // evaporation on the next timestep. TINY exceeds BALANCE_TOLERANCE.
+  if (envi.snow < TINY) {
+    envi.snow = 0.0;
+  }
 }
 
 // ////////////////////////// //

@@ -31,9 +31,16 @@ typedef struct BalanceTrackerStruct {
   double inputsN;
   double outputsN;
 
+  // Water balance
+  double preTotalWater;
+  double postTotalWater;
+  double inputsWater;
+  double outputsWater;
+
   // Checks
   double deltaC;
   double deltaN;
+  double deltaWater;
 } BalanceTracker;
 
 // Global var
@@ -49,7 +56,7 @@ void initBalanceTracker(void);
 // BALANCE_TOLERANCE
 int balanceResidualFailed(double residual);
 
-// Exits with EXIT_CODE_INTERNAL_ERROR if the carbon or nitrogen balance fails
+// Exits with EXIT_CODE_INTERNAL_ERROR if any balance check fails
 void checkBalance(void);
 
 #endif  // BALANCE_H
