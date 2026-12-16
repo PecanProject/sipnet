@@ -33,6 +33,8 @@ sections to include in release notes:
 
 ### Fixed
 - Reject agronomic events after the final climate date instead of silently skipping them. (#440)
+- Let `sipnet-view` and `sipnet-debug-view` open results when `events.out`
+  contains only the header. (#448)
 - Reject configuration keys longer than 255 alphanumeric characters before
   overflowing the normalization buffer. (#439)
 - Reject empty or oversized effective `FILE_PREFIX` values before constructing
