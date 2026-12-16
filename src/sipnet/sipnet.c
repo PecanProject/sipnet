@@ -1802,15 +1802,12 @@ void updatePoolsAndBalance() {
   // correct for harvest termination
   checkForMortality();
 
-  // Calc total C and N after pool updates
-  updateBalanceTrackerPostUpdate();
-
-  // Verify none of our stocks have gone negative (set any that are to zero).
+  // Verify none of our stocks have gone negative; exits on a real violation,
+  // and zeroes values within rounding error of zero
   ensureNonNegativeStocks();
 
-  // Calc total C and N after non-negative check, and total system inputs and
-  // outputs
-  updateBalanceTrackerPostClamp();
+  // Calc total C and N after pool updates, and total system inputs and outputs
+  updateBalanceTrackerPostUpdate();
 
   // Perform balance check
   checkBalance();
@@ -1991,6 +1988,16 @@ void runModelOutput(FILE *out, DebugLogFiles *debugLogFiles,
       restartNoteProcessedClimateStep(climate);
     }
     climate = climate->nextClim;
+  }
+
+  // No later climate step can catch an event still pending at end of input.
+  EventNode *pendingEvent = getCurrentEvent();
+  if (ctx.events && pendingEvent != NULL) {
+    logError("Agronomic event found for year: %d day: %d that does not "
+             "have a corresponding record in the climate file "
+             "(end of climate data)\n",
+             pendingEvent->year, pendingEvent->day);
+    exit(EXIT_CODE_INPUT_FILE_ERROR);
   }
 
   if (outputItems != NULL) {

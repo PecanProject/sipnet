@@ -34,6 +34,7 @@ sections to include in release notes:
 ### Fixed
 - Prevent a crash during calculated leaf-on or leaf-off when events are
   disabled with `--no-events` or `EVENTS=0`. (#447)
+- Reject agronomic events after the final climate date instead of silently skipping them. (#440)
 - Reject configuration keys longer than 255 alphanumeric characters before
   overflowing the normalization buffer. (#439)
 - Reject empty or oversized effective `FILE_PREFIX` values before constructing
@@ -54,6 +55,7 @@ sections to include in release notes:
 ### Changed
 - SIPNET will now error instead of warning when an environment pool goes negative. This is a change from previous behavior where SIPNET would log a warning and continue running. (#398)
 - SIPNET now errors and exits when a mass balance check failure occurs, instead of logging a warning and continuing (#414)
+- Removed the stock clamping adjustment from the mass balance check (#425)
 
 ### Removed
 
