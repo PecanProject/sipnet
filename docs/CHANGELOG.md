@@ -32,6 +32,8 @@ sections to include in release notes:
   fertilizer events, NPP signs, nitrogen availability, and flooding. (#415)
 
 ### Fixed
+- Reject parameter records with a missing value and reject non-numeric parameter
+  values instead of crashing or silently coercing them to zero. (#435)
 - Reject agronomic events after the final climate date instead of silently skipping them. (#440)
 - Reject configuration keys longer than 255 alphanumeric characters before
   overflowing the normalization buffer. (#439)
