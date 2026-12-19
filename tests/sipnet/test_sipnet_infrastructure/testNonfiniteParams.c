@@ -9,6 +9,7 @@ typedef struct {
   const char *input;
   int required;
   int rejects;
+  int expectedCode;
   int numRead;
   double expected;
 } ParameterCase;
@@ -30,7 +31,7 @@ static int runParameterCase(const ParameterCase *test) {
 
   really_exit = 0;
   should_exit = test->rejects;
-  expected_code = EXIT_CODE_BAD_PARAMETER_VALUE;
+  expected_code = test->expectedCode;
   exit_result = 1;
   int jumped = setjmp(jump_env);
   if (!jumped) {
@@ -87,24 +88,63 @@ static int runAllocationCase(int field, double value) {
 
 int main(void) {
   const ParameterCase cases[] = {
-      {"NaN", "quantity nan\n", 1, 1, 0, 123},
-      {"uppercase NaN", "quantity NAN\n", 1, 1, 0, 123},
-      {"NaN payload", "quantity nan(payload)\n", 1, 1, 0, 123},
-      {"positive infinity", "quantity inf\n", 1, 1, 0, 123},
-      {"signed infinity", "quantity +inf\n", 1, 1, 0, 123},
-      {"negative infinity", "quantity -inf\n", 1, 1, 0, 123},
-      {"Infinity spelling", "quantity Infinity\n", 1, 1, 0, 123},
-      {"positive overflow", "quantity 1e999\n", 1, 1, 0, 123},
-      {"negative overflow", "quantity -1e999\n", 1, 1, 0, 123},
-      {"case-insensitive name", "QUANTITY nan\n", 1, 1, 0, 123},
-      {"supplied optional NaN", "quantity nan\n", 0, 1, 0, 123},
-      {"finite zero", "quantity 0\n", 1, 0, 1, 0},
-      {"finite fraction", "quantity 0.25\n", 1, 0, 1, 0.25},
-      {"finite signed value", "quantity -12.5\n", 1, 0, 1, -12.5},
-      {"finite maximum", "quantity 1.7976931348623157e308\n", 1, 0, 1, DBL_MAX},
-      {"omitted optional", "", 0, 0, 0, 123},
-      {"ignored unknown NaN", "legacy nan\nquantity 0.25\n", 1, 0, 1, 0.25},
-      {"legacy extra columns", "quantity 0.25 1 0 1 0.1\n", 1, 0, 1, 0.25},
+      {"NaN", "quantity nan\n", 1, 1, EXIT_CODE_BAD_PARAMETER_VALUE, 0, 123},
+      {"uppercase NaN", "quantity NAN\n", 1, 1, EXIT_CODE_BAD_PARAMETER_VALUE,
+       0, 123},
+      {"NaN payload", "quantity nan(payload)\n", 1, 1,
+       EXIT_CODE_BAD_PARAMETER_VALUE, 0, 123},
+      {"positive infinity", "quantity inf\n", 1, 1,
+       EXIT_CODE_BAD_PARAMETER_VALUE, 0, 123},
+      {"signed infinity", "quantity +inf\n", 1, 1,
+       EXIT_CODE_BAD_PARAMETER_VALUE, 0, 123},
+      {"negative infinity", "quantity -inf\n", 1, 1,
+       EXIT_CODE_BAD_PARAMETER_VALUE, 0, 123},
+      {"Infinity spelling", "quantity Infinity\n", 1, 1,
+       EXIT_CODE_BAD_PARAMETER_VALUE, 0, 123},
+      {"positive overflow", "quantity 1e999\n", 1, 1,
+       EXIT_CODE_BAD_PARAMETER_VALUE, 0, 123},
+      {"negative overflow", "quantity -1e999\n", 1, 1,
+       EXIT_CODE_BAD_PARAMETER_VALUE, 0, 123},
+      {"case-insensitive name", "QUANTITY nan\n", 1, 1,
+       EXIT_CODE_BAD_PARAMETER_VALUE, 0, 123},
+      {"supplied optional NaN", "quantity nan\n", 0, 1,
+       EXIT_CODE_BAD_PARAMETER_VALUE, 0, 123},
+      {"finite zero", "quantity 0\n", 1, 0, EXIT_CODE_BAD_PARAMETER_VALUE, 1,
+       0},
+      {"finite fraction", "quantity 0.25\n", 1, 0,
+       EXIT_CODE_BAD_PARAMETER_VALUE, 1, 0.25},
+      {"finite signed value", "quantity -12.5\n", 1, 0,
+       EXIT_CODE_BAD_PARAMETER_VALUE, 1, -12.5},
+      {"finite maximum", "quantity 1.7976931348623157e308\n", 1, 0,
+       EXIT_CODE_BAD_PARAMETER_VALUE, 1, DBL_MAX},
+      {"omitted optional", "", 0, 0, EXIT_CODE_BAD_PARAMETER_VALUE, 0, 123},
+      {"ignored unknown NaN", "legacy nan\nquantity 0.25\n", 1, 0,
+       EXIT_CODE_BAD_PARAMETER_VALUE, 1, 0.25},
+      {"legacy extra columns", "quantity 0.25 1 0 1 0.1\n", 1, 0,
+       EXIT_CODE_BAD_PARAMETER_VALUE, 1, 0.25},
+      {"missing value", "quantity\n", 1, 1, EXIT_CODE_INPUT_FILE_ERROR, 0, 123},
+      {"missing value trailing whitespace", "quantity   \t\n", 1, 1,
+       EXIT_CODE_INPUT_FILE_ERROR, 0, 123},
+      {"missing value before comment", "quantity ! no value\n", 1, 1,
+       EXIT_CODE_INPUT_FILE_ERROR, 0, 123},
+      {"missing value unknown param", "legacy\n", 1, 1,
+       EXIT_CODE_INPUT_FILE_ERROR, 0, 123},
+      {"non-numeric value", "quantity not_a_number\n", 1, 1,
+       EXIT_CODE_BAD_PARAMETER_VALUE, 0, 123},
+      {"partially numeric value", "quantity 12.3foo\n", 1, 1,
+       EXIT_CODE_BAD_PARAMETER_VALUE, 0, 123},
+      {"numeric with trailing letters", "quantity 2.2abc\n", 1, 1,
+       EXIT_CODE_BAD_PARAMETER_VALUE, 0, 123},
+      {"lone decimal point", "quantity .\n", 1, 1,
+       EXIT_CODE_BAD_PARAMETER_VALUE, 0, 123},
+      {"non-numeric unknown param", "legacy nope\n", 1, 1,
+       EXIT_CODE_BAD_PARAMETER_VALUE, 0, 123},
+      {"valid value with comment", "quantity 0.5 ! comment\n", 1, 0,
+       EXIT_CODE_BAD_PARAMETER_VALUE, 1, 0.5},
+      {"valid scientific notation", "quantity 1.5e2\n", 1, 0,
+       EXIT_CODE_BAD_PARAMETER_VALUE, 1, 150.0},
+      {"valid leading plus", "quantity +3\n", 1, 0,
+       EXIT_CODE_BAD_PARAMETER_VALUE, 1, 3.0},
   };
   const double nonfinite[] = {NAN, INFINITY, -INFINITY};
   int status = 0;
@@ -116,7 +156,7 @@ int main(void) {
       status |= runAllocationCase(field, nonfinite[i]);
     }
   }
-  logTest("%s testNonfiniteParams (18 reader cases, 9 allocation cases)\n",
-          status ? "FAILED" : "PASSED");
+  logTest("%s testNonfiniteParams (%zu reader cases, 9 allocation cases)\n",
+          status ? "FAILED" : "PASSED", sizeof(cases) / sizeof(cases[0]));
   return status;
 }
