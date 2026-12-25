@@ -2,6 +2,7 @@
 
 #include <stdlib.h>
 #include <math.h>
+#include <errno.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -141,10 +142,8 @@ void readModelParams(ModelParams *modelParams, FILE *paramFile) {
                                     // after this on a line)
 
   char line[256];
-  char pName[MODEL_PARAM_MAXNAME];  // parameter name
   int paramIndex;
   OneModelParam *param;  // a pointer to a single parameter, for easier access
-  char strValue[32];  // before we know whether value is a number or "*"
   double value;
   char *errc;
   int isComment;
@@ -156,6 +155,14 @@ void readModelParams(ModelParams *modelParams, FILE *paramFile) {
 
   while (fgets(line, sizeof(line), paramFile) != NULL) {  // while not EOF or
                                                           // error
+    // If the line exceeded the buffer, discard the remainder of the line so
+    // long comments (or trailing columns) are not parsed as new lines.
+    if (strchr(line, '\n') == NULL) {
+      int ch;
+      while ((ch = fgetc(paramFile)) != '\n' && ch != EOF) {
+      }
+    }
+
     // remove trailing comments:
     isComment = stripComment(line, COMMENT_CHARS);
 
@@ -167,17 +174,20 @@ void readModelParams(ModelParams *modelParams, FILE *paramFile) {
       }
 
       // tokenize line:
-      strcpy(pName, strtok(line, SEPARATORS));  // copy first token into pName
-
-      strcpy(strValue, strtok(NULL, SEPARATORS));
-
-      if (strcmp(strValue, "*") == 0) {
-        // This used to mean "spatially varying" when sipnet supported multiple
-        // sites, but now this is an error
-        logError("reading parameter %s; '*' is no longer supported\n", pName);
-        exit(EXIT_CODE_BAD_PARAMETER_VALUE);
+      char *pName = strtok(line, SEPARATORS);  // first token = param name
+      if (pName == NULL) {
+        // stripComment() already skipped blank lines, so this should not
+        // happen; guard anyway to avoid passing NULL to string functions.
+        continue;
       }
-      value = strtod(strValue, &errc);
+
+      char *strValue = strtok(NULL, SEPARATORS);  // second token = value
+      if (strValue == NULL) {
+        logError("Error in parameter file: No value given for parameter %s\n",
+                 pName);
+        exit(EXIT_CODE_INPUT_FILE_ERROR);
+      }
+
       paramIndex = locateParam(modelParams, pName);
 
       if (paramIndex == -1) {  // not found
@@ -203,6 +213,19 @@ void readModelParams(ModelParams *modelParams, FILE *paramFile) {
                  pName);
         exit(EXIT_CODE_INPUT_FILE_ERROR);
       } else {  // otherwise, we're good to go
+        if (strcmp(strValue, "*") == 0) {
+          // This used to mean "spatially varying" when sipnet supported
+          // multiple sites, but now this is an error
+          logError("reading parameter %s; '*' is no longer supported\n", pName);
+          exit(EXIT_CODE_BAD_PARAMETER_VALUE);
+        }
+        errno = 0;
+        value = strtod(strValue, &errc);
+        if (errc == strValue || *errc != '\0' || errno == ERANGE) {
+          logError("parameter %s has invalid numeric value: '%s'\n", pName,
+                   strValue);
+          exit(EXIT_CODE_BAD_PARAMETER_VALUE);
+        }
         // set param to point to the appropriate parameter, for easier access
         param = &(modelParams->params[paramIndex]);
         if (!isfinite(value)) {
