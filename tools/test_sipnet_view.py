@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 from __future__ import annotations
 
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -10,12 +11,19 @@ import tools.sipnet_view as sipnet_view
 REPO_ROOT = Path(__file__).resolve().parent.parent
 RUSSELL_1_OUTPUT = REPO_ROOT / "tests" / "smoke" / "russell_1" / "sipnet.out"
 RUSSELL_1_EVENTS = REPO_ROOT / "tests" / "smoke" / "russell_1" / "events.out"
-RUSSELL_4_OUTPUT = REPO_ROOT / "tests" / "smoke" / "russell_4" / "sipnet.out"
 
 
 class SipnetViewTests(unittest.TestCase):
   def test_find_output_header_row_skips_note_lines(self) -> None:
-    self.assertEqual(sipnet_view.find_output_header_row(RUSSELL_4_OUTPUT), 1)
+    with tempfile.TemporaryDirectory() as tmp_dir:
+      output_path = Path(tmp_dir) / "sipnet.out"
+      output_path.write_text(
+        "Notes: (PlantWoodC, PlantLeafC, Soil and Litter in g C/m^2)\n"
+        "year day  time plantWoodC plantLeafC\n"
+        "2016   1  0.00    1313.61       0.00\n",
+        encoding="utf-8",
+      )
+      self.assertEqual(sipnet_view.find_output_header_row(output_path), 1)
 
   def test_load_output_table_discovers_plot_columns(self) -> None:
     loaded = sipnet_view.load_output_table(RUSSELL_1_OUTPUT)
