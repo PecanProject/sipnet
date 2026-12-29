@@ -47,7 +47,7 @@ void initContext(void) {
 
   // Flags, I/O
   CREATE_INT_CONTEXT(doMainOutput,    "DO_MAIN_OUTPUT",   ARG_ON,  FLAG_YES);
-  CREATE_INT_CONTEXT(doSingleOutputs, "DO_SINGLE_OUTPUT", ARG_OFF, FLAG_YES);
+  CREATE_INT_CONTEXT(doSingleOutputs, "DO_SINGLE_OUTPUTS", ARG_OFF, FLAG_YES);
   CREATE_INT_CONTEXT(dumpConfig,      "DUMP_CONFIG",      ARG_OFF, FLAG_YES);
   CREATE_INT_CONTEXT(printHeader,     "PRINT_HEADER",     ARG_ON,  FLAG_YES);
   CREATE_INT_CONTEXT(quiet,           "QUIET",            ARG_OFF, FLAG_YES);
@@ -61,6 +61,7 @@ void initContext(void) {
   CREATE_CHAR_CONTEXT(inputFile,      "INPUT_FILE",       DEFAULT_INPUT_FILE);
   CREATE_CHAR_CONTEXT(restartIn,      "RESTART_IN",       NO_DEFAULT_FILE);
   CREATE_CHAR_CONTEXT(restartOut,     "RESTART_OUT",      NO_DEFAULT_FILE);
+  CREATE_CHAR_CONTEXT(debugLogPrefix, "DEBUG_LOG_PREFIX", NO_DEFAULT_FILE);
   // clang-format on
 
   // Other
@@ -77,6 +78,13 @@ void nameToKey(const char *name) {
   // Drop all non-alphanumeric chars (eg '-', '_'), and convert to lowercase
   for (int i = 0; name[i]; i++) {
     if (isalnum(name[i])) {
+      // Reserve one byte for the null terminator; do not truncate keys.
+      if (keyInd >= CONTEXT_CHAR_MAXLEN - 1) {
+        logError("Configuration key '%s' exceeds maximum normalized length "
+                 "of %d characters\n",
+                 name, CONTEXT_CHAR_MAXLEN - 1);
+        exit(EXIT_CODE_BAD_PARAMETER_VALUE);
+      }
       keyName[keyInd] = tolower(name[i]);  // NOLINT
       ++keyInd;
     }
@@ -106,7 +114,7 @@ void createContextMetadata(const char *name, const char *printName,
     strcpy(s->keyName, keyName);
     HASH_ADD_STR(ctx.metaMap, keyName, s);
   } else {
-    printf("Internal error: attempt to recreate context param %s\n", name);
+    logInternalError("attempt to recreate context param %s\n", name);
     exit(EXIT_CODE_INTERNAL_ERROR);
   }
   strcpy(s->printName, printName);
@@ -121,7 +129,7 @@ void updateIntContext(const char *name, int value, context_source_t source) {
   nameToKey(name);
   HASH_FIND_STR(ctx.metaMap, keyName, s); /* name already in the hash? */
   if (s == NULL) {
-    printf("Internal error: no context param %s found\n", name);
+    logInternalError("no context param %s found\n", name);
     exit(EXIT_CODE_INTERNAL_ERROR);
   }
   if (hasSourcePrecedence(s, source)) {
@@ -136,7 +144,7 @@ void updateCharContext(const char *name, const char *value,
   nameToKey(name);
   HASH_FIND_STR(ctx.metaMap, keyName, s); /* name already in the hash? */
   if (s == NULL) {
-    printf("Internal error: no context param %s found\n", name);
+    logInternalError("no context param %s found\n", name);
     exit(EXIT_CODE_INTERNAL_ERROR);
   }
   if (hasSourcePrecedence(s, source)) {
@@ -180,13 +188,13 @@ void validateFilename(void) {
   // Make sure FILENAME is set and well-sized; everything else is optional (not
   // necessary or has a default)
   if (strcmp(ctx.filePrefix, "") == 0) {
-    printf("Error: filePrefix must be set for SIPNET to run\n");
+    logError("filePrefix must be set for SIPNET to run\n");
     exit(EXIT_CODE_BAD_PARAMETER_VALUE);
   }
   if (strlen(ctx.filePrefix) > FILENAME_PREFIX_MAXLEN) {
     // We need room to append .clim, .param, etc
-    printf("Error: filePrefix is too long; max length is %d characters\n",
-           FILENAME_PREFIX_MAXLEN);
+    logError("filePrefix '%s' is too long; max length is %d characters\n",
+             ctx.filePrefix, FILENAME_PREFIX_MAXLEN);
     exit(EXIT_CODE_BAD_PARAMETER_VALUE);
   }
 }
@@ -259,8 +267,8 @@ void printConfig(FILE *outFile) {
               getContextSourceString(s->source), width, (char *)s->value);
     } else {
       // The height of paranoia
-      printf("Internal error, unknown type (%d) found for context param\n",
-             s->type);
+      logInternalError("unknown type (%d) found for context param %s\n",
+                       s->type, s->printName);
       exit(EXIT_CODE_INTERNAL_ERROR);
     }
   }

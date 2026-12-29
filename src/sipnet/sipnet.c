@@ -13,6 +13,7 @@
 #include <string.h>
 #include <stdlib.h>
 #include <math.h>
+#include <float.h>
 
 #include "common/context.h"
 #include "common/exitCodes.h"
@@ -206,6 +207,8 @@ void readClimData(const char *climFile) {
     curr->day = day;
     curr->time = time;
 
+    // TODO: [consider] remove this odd undocumented behavior that allows time
+    // as seconds if negative
     if (length < 0) {  // parse as seconds
       length = length / -86400.;  // convert to days
     }
@@ -440,7 +443,7 @@ void outputHeader(FILE *out) {
   fprintf(out,
           "fluxestranspiration     minN  soilOrgN    litterN  "
           "plantStorageN       n2o nLeaching  nFixation  nUptake      ch4  "
-          "nppStorage\n");
+          "nppStorage        lai\n");
 }
 
 /*!
@@ -453,8 +456,7 @@ void outputHeader(FILE *out) {
 void outputState(FILE *out, int year, int day, double time) {
 
   fprintf(out, "%4d %3d %5.2f %10.2f %10.2f %12.2f ", year, day, time,
-          (envi.plantWoodC + envi.plantWoodCStorageDelta), envi.plantLeafC,
-          trackers.woodCreation);
+          getTotalWoodC(), envi.plantLeafC, trackers.woodCreation);
   fprintf(out, "%8.2f ", envi.soilC);
   fprintf(out, "%11.2f %9.2f ", envi.coarseRootC, envi.fineRootC);
   fprintf(out, "%8.2f %10.3f %15.3f %8.2f ", envi.litterC, envi.soilWater,
@@ -470,7 +472,8 @@ void outputState(FILE *out, int year, int day, double time) {
   fprintf(out, "%9.6f %9.4f %10.4f %8.4f %8.4f", trackers.n2o,
           trackers.nLeaching, trackers.nFixation, trackers.nUptake,
           trackers.methane);
-  fprintf(out, "%12.4f\n", envi.plantWoodCStorageDelta);
+  fprintf(out, "%12.4f %10.4f\n", envi.plantCAccountingDelta,
+          envi.plantLeafC / params.leafCSpWt);
 }
 
 // de-allocate space used for climate linked list
@@ -743,7 +746,7 @@ int pastLeafFall(void) {
 }
 
 /*!
- * Calculate leaf creation and leaf litter fluxes
+ * Calculate wood and leaf creation and litter fluxes
  *
  * Leaf creation is a fraction of recent mean npp, plus some constant amount
  * at start of growing season. Leaf litter is a constant rate, plus some
@@ -753,37 +756,33 @@ int pastLeafFall(void) {
  * fraction of total leaves growing/falling to allow for continual growth and
  * litter as described in [2], Appendix: Model Description. Calculation of
  * leafCreation is not from [1] (source TBD).
- *
- * @param[out] leafCreation (g C/m^2 ground/day)
- * @param[out] leafLitter (g C/m^2 ground/day)
- * @param[out] leafOffNResorption Nitrogen resorbed from leaf turnover
- * @param[in] plantLeafC (g C/m^2 ground area)
  */
-void calcLeafFluxes(double *leafCreation, double *leafLitter,
-                    double *leafOffNResorption, double plantLeafC) {
+void calcWoodAndLeafFluxes(void) {
   // [TAG:UNKNOWN_PROVENANCE] leaf phenology combination
   // This function's exact source is still unknown, but is likely a combo of:
   // [1]: growing season boundary effects, but modified to be partial growth
   // and fall, instead of binary
   // [2]: leaf creation relationship with NPP
 
-  double npp;  // temporal mean of recent npp (g C * m^-2 ground * day^-1)
-
-  npp = getMeanTrackerMean(meanNPP);
-  // first determine the fluxes that happen at every time step, not just start &
-  // end of growing season:
-  if (npp > 0) {
-    // a fraction of NPP is allocated to leaf growth
-    *leafCreation += npp * params.leafAllocation;
-  }
+  // Wood litter, in g C * m^-2 ground area * day^-1
+  // turnover rate is fraction lost per day
+  fluxes.woodLitter += getTotalWoodC() * params.woodTurnoverRate;
 
   // a constant fraction of leaves fall in each time step
-  double litter = plantLeafC * params.leafTurnoverRate;
-  *leafLitter = litter;
-  if (ctx.nitrogenCycle) {
-    double nResorp = params.leafNResorptionFrac * litter / params.leafCN;
-    *leafOffNResorption += nResorp;
-  }
+  double leafLitter = envi.plantLeafC * params.leafTurnoverRate;
+  fluxes.leafLitter += leafLitter;
+
+  // temporal mean of recent npp (g C * m^-2 ground * day^-1)
+  double npp = getMeanTrackerMean(meanNPP);
+
+  // a fraction of NPP is allocated to leaf growth; negative mean NPP indicates
+  // carbon loss; note that we can't lose more than we have, but we'll handle
+  // that when we calc wood fluxes (as we will deduct from there instead)
+  double leafCreation = npp * params.leafAllocation;
+  double woodCreation = npp * params.woodAllocation;
+
+  fluxes.leafCreation += leafCreation;
+  fluxes.woodCreation += woodCreation;
 }
 
 /*!
@@ -793,21 +792,11 @@ void calcLeafFluxes(double *leafCreation, double *leafLitter,
  * the start or end of the growing season. These transition fluxes are tracked
  * separately from the continuous leaf creation and litter fluxes calculated in
  * calcLeafFluxes().
- *
- * @param[out] leafOnCreation Additional leaf creation flux at leaf-on
- *   (g C/m^2 ground/day)
- * @param[out] leafOnFromWood Carbon transferred from wood to leaves at
- *   leaf-on (g C/m^2 ground/day)
- * @param[out] leafOffNResorption Nitrogen resorbed from leaves at leaf-off
- * @param[out] leafLitter Additional leaf litter flux at leaf-off
- *   (g C/m^2 ground/day)
- * @param[in] plantLeafC Leaf carbon pool size (g C/m^2 ground area)
  */
-void calcLeafOnOffFluxes(double *leafOnCreation, double *leafOnFromWood,
-                         double *leafOffNResorption, double *leafLitter,
-                         double plantLeafC) {
+void calcLeafOnOffFluxes(void) {
   // Calc additional fluxes at start/end of growing season
   // Note that these are basically events, and we will track them as such
+  double len = climate->length;
 
   // first check for new year; if new year, reset trackers (since we haven't
   // done leaf growth or fall yet in this new year):
@@ -820,35 +809,24 @@ void calcLeafOnOffFluxes(double *leafOnCreation, double *leafOnFromWood,
   // check for start of growing season:
   if (!phenologyTrackers.didLeafGrowth && pastLeafGrowth()) {
     // we just reached the start of the growing season
-    double leafOn = (params.leafGrowth / climate->length);
+    double leafOn = params.leafGrowth / len;
+    double leafOnFromWood = 0;
     checkLeafOnLimitation(&leafOn);
-    *leafOnCreation += leafOn;
+    fluxes.leafOnCreation += leafOn;
     double totalSourceC = envi.plantWoodC + envi.coarseRootC;
     if (totalSourceC > TINY) {
-      *leafOnFromWood += leafOn * envi.plantWoodC / totalSourceC;
+      leafOnFromWood = leafOn * envi.plantWoodC / totalSourceC;
+      fluxes.leafOnCreationFromWood += leafOnFromWood;
     }
     phenologyTrackers.didLeafGrowth = 1;
-    // This is a computed event - however, the value may get reduced by
-    // nitrogen limitation. The writeEvent call is in writeLeafOnEventIfNeeded,
-    // called after N limiting is checked.
   }
 
   // check for end of growing season:
   if (!phenologyTrackers.didLeafFall && pastLeafFall()) {
     // we just reached the end of the growing season
-    double leafOff = (plantLeafC * params.fracLeafFall) / climate->length;
-    *leafLitter += leafOff;
+    double leafOff = (envi.plantLeafC * params.fracLeafFall) / len;
+    fluxes.leafOffLitter += leafOff;
     phenologyTrackers.didLeafFall = 1;
-    if (leafOff > TINY && ctx.events) {
-      double nResorp = 0.0;
-      if (ctx.nitrogenCycle) {
-        nResorp = params.leafNResorptionFrac * leafOff / params.leafCN;
-        *leafOffNResorption += nResorp;
-      }
-      writeComputedEventOut(climate->year, climate->day,
-                            eventTypeToString(LEAFOFF), 2, "fluxes.leafLitter",
-                            leafOff, "fluxes.leafOffNResorption", nResorp);
-    }
   }
 }
 
@@ -857,13 +835,13 @@ void calcLeafOnOffFluxes(double *leafOnCreation, double *leafOnFromWood,
 // calculate total rain and snowfall (cm water equiv./day)
 // also, immediate evaporation (from interception) (cm/day)
 void calcPrecip(double *rain, double *snowFall, double *immedEvap, double lai) {
-  // below freezing -> precip falls as snow
-  if (climate->tair <= 0) {
+  // At or below freezing, precipitation falls as snow only if snow is enabled.
+  if (ctx.snow && climate->tair <= 0) {
     *snowFall = climate->precip / climate->length;
     *rain = 0;
   }
 
-  // above freezing -> precip falls as rain
+  // Above freezing or with snow disabled, precipitation falls as rain.
   else {
     *snowFall = 0;
     *rain = climate->precip / climate->length;
@@ -1074,8 +1052,7 @@ void vegResp(double *folResp, double *woodResp, double baseFolResp) {
   // end snowpack addition
 
   // :: from [1], eq (A19)
-  *woodResp = params.baseVegResp *
-              (envi.plantWoodC + envi.plantWoodCStorageDelta) *
+  *woodResp = params.baseVegResp * getTotalWoodC() *
               pow(params.vegRespQ10, climate->tair / 10.0);
 }
 
@@ -1102,34 +1079,54 @@ void vegResp2(double *folResp, double *woodResp, double *growthResp,
     *folResp *= params.frozenSoilFolREff;  // allows foliar resp. to be shutdown
                                            // by a given fraction in winter
   }
-  *woodResp = params.baseVegResp *
-              (envi.plantWoodC + envi.plantWoodCStorageDelta) *
+  *woodResp = params.baseVegResp * getTotalWoodC() *
               pow(params.vegRespQ10, climate->tair / 10.0);
 
   // Rg is a fraction of the recent mean NPP
   *growthResp = params.growthRespFrac * getMeanTrackerMean(meanNPP);
 
+  // TODO: [consider] not sure what to do here, probably just delete this?
   if (*growthResp < 0) {
     *growthResp = 0;
   }
 }
 
-// ensure that all the allocation to wood + leaves + fine roots < 1,
+// ensure that the allocation to wood + leaves + fine roots <= 1,
 // calculate coarse root allocation as:
 //   coarse = 1 - leaf - wood - fine, making sum(params) = 1
 // require:
-//   leaf, wood, fine root < 1 individually
-//   coarse root >=0 which enforces leaf + wood + fine root <= 1
+//   0 < leaf, wood, fine root < 1 individually
+//   coarse root >= 0 which enforces leaf + wood + fine root <= 1
 void ensureAllocation(void) {
-  // :: from [3], root model description
-  params.coarseRootAllocation = 1 - params.leafAllocation -
-                                params.woodAllocation -
-                                params.fineRootAllocation;
+  if (!isfinite(params.leafAllocation) || !isfinite(params.woodAllocation) ||
+      !isfinite(params.fineRootAllocation)) {
+    logError("NPP allocation parameters must be finite: leafAllocation=%.17g, "
+             "woodAllocation=%.17g, fineRootAllocation=%.17g\n",
+             params.leafAllocation, params.woodAllocation,
+             params.fineRootAllocation);
+    exit(EXIT_CODE_BAD_PARAMETER_VALUE);
+  }
 
-  if ((params.leafAllocation >= 1.0) || (params.woodAllocation >= 1.0) ||
-      (params.fineRootAllocation >= 1.0) || (params.coarseRootAllocation < 0)) {
-    printf("ERROR: NPP allocation params must be less than one individually "
-           "and add to less than one\n");
+  // :: from [3], root model description
+  params.coarseRootAllocation =
+      1 - (params.leafAllocation + params.woodAllocation +
+           params.fineRootAllocation);
+  // Decimal fractions summing to one can round to the next double above one.
+  if (params.coarseRootAllocation < 0.0 &&
+      params.coarseRootAllocation >= -4 * DBL_EPSILON) {
+    params.coarseRootAllocation = 0.0;
+  }
+
+  if ((params.leafAllocation <= 0.0) || (params.leafAllocation >= 1.0) ||
+      (params.woodAllocation <= 0.0) || (params.woodAllocation >= 1.0) ||
+      (params.fineRootAllocation <= 0.0) ||
+      (params.fineRootAllocation >= 1.0) ||
+      (params.coarseRootAllocation < 0.0)) {
+    logError("NPP allocation parameters must each be in (0, 1) and sum to "
+             "at most 1: leafAllocation=%.17g, woodAllocation=%.17g, "
+             "fineRootAllocation=%.17g\n",
+             params.leafAllocation, params.woodAllocation,
+             params.fineRootAllocation);
     exit(EXIT_CODE_BAD_PARAMETER_VALUE);
   }
 }
@@ -1185,29 +1182,20 @@ void calcLitterFluxes() {
 /*!
  * Calculate root and wood creation and loss
  */
-void calcRootAndWoodFluxes(void) {
-  double npp;  // running means of our tracker variables
-
-  npp = getMeanTrackerMean(meanNPP);
-  if (npp > 0) {
-    // :: from [3], root model description and eq (3)
-    fluxes.coarseRootCreation = params.coarseRootAllocation * npp;
-    fluxes.fineRootCreation = params.fineRootAllocation * npp;
-    fluxes.woodCreation = params.woodAllocation * npp;
-  } else {
-    fluxes.coarseRootCreation = 0;
-    fluxes.fineRootCreation = 0;
-    fluxes.woodCreation = 0;
-  }
-
+void calcRootFluxes(void) {
   // :: from [3], roots model descriptions
-  fluxes.coarseRootLoss = params.coarseRootTurnoverRate * envi.coarseRootC;
-  fluxes.fineRootLoss = params.fineRootTurnoverRate * envi.fineRootC;
+  fluxes.coarseRootLoss += params.coarseRootTurnoverRate * envi.coarseRootC;
+  fluxes.fineRootLoss += params.fineRootTurnoverRate * envi.fineRootC;
 
-  // Wood litter, in g C * m^-2 ground area * day^-1
-  // turnover rate is fraction lost per day
-  fluxes.woodLitter =
-      (envi.plantWoodC + envi.plantWoodCStorageDelta) * params.woodTurnoverRate;
+  double npp = getMeanTrackerMean(meanNPP);
+
+  // :: from [3], root model description and eq (3)
+  // negative mean NPP indicates carbon loss
+  double coarseRootCreation = params.coarseRootAllocation * npp;
+  double fineRootCreation = params.fineRootAllocation * npp;
+
+  fluxes.coarseRootCreation += coarseRootCreation;
+  fluxes.fineRootCreation += fineRootCreation;
 
   // :: from [3], root model description
   calcRootResp(&fluxes.rCoarseRoot, params.coarseRootQ10,
@@ -1242,30 +1230,6 @@ void calcMethaneFlux(void) {
  */
 void resetFluxes(void) { fluxes = (struct FluxVars){0}; }
 
-/**
- * Write out a leaf-on event if one happened
- *
- * Delayed event writing for leaf-on, if appropriate, since the value may
- * have changed due to N limitation
- */
-void writeLeafOnEventIfNeeded(void) {
-  const char *type = eventTypeToString(LEAFON);
-  if (fluxes.leafOnCreation > TINY && ctx.events) {
-    writeComputedEventOut(climate->year, climate->day, type, 2,
-                          "fluxes.leafOnCreation", fluxes.leafOnCreation,
-                          "fluxes.leafOnCreationFromWood",
-                          fluxes.leafOnCreationFromWood);
-  }
-  if (fluxes.eventLeafOnCreation > TINY && ctx.events) {
-    // Not really a computed event, but we don't have the event object here, so
-    // we use this mechanism
-    writeComputedEventOut(
-        climate->year, climate->day, type, 2, "fluxes.eventLeafOnCreation",
-        fluxes.eventLeafOnCreation, "fluxes.eventLeafOnCreationFromWood",
-        fluxes.eventLeafOnCreationFromWood);
-  }
-}
-
 /*!
  * Calculate flux terms for sipnet as part of main model flow
  *
@@ -1293,6 +1257,9 @@ void calculateFluxes(void) {
   // Psn, moisture and water fluxes
   lai = envi.plantLeafC / params.leafCSpWt;  // current lai
 
+  // Today's first event
+  EventNode *event = getCurrentEvent();
+
   potPsn(&potGrossPsn, &baseFolResp, lai, climate->tair, climate->vpd,
          climate->par);
   moisture(&(fluxes.transpiration), &dWater, potGrossPsn, climate->vpd,
@@ -1305,6 +1272,9 @@ void calculateFluxes(void) {
                       fluxes.snowMelt, fluxes.transpiration);
   getGpp(&(fluxes.photosynthesis), potGrossPsn, dWater);
 
+  // First pass for events: carbon effects
+  processEventsForCarbon(event);
+
   // Vegetation respiration
   if (ctx.growthResp) {
     vegResp2(&folResp, &woodResp, &growthResp, baseFolResp);
@@ -1315,19 +1285,16 @@ void calculateFluxes(void) {
   }
 
   // Leaf creation and litter
-  calcLeafFluxes(&(fluxes.leafCreation), &(fluxes.leafLitter),
-                 &(fluxes.leafOffNResorption), envi.plantLeafC);
+  calcWoodAndLeafFluxes();
 
   // Leaf on/off
-  calcLeafOnOffFluxes(&(fluxes.leafOnCreation), &fluxes.leafOnCreationFromWood,
-                      &(fluxes.leafOffNResorption), &(fluxes.leafLitter),
-                      envi.plantLeafC);
+  calcLeafOnOffFluxes();
 
   // Litter pool, if LITTER is on
   calcLitterFluxes();
 
   // Roots
-  calcRootAndWoodFluxes();
+  calcRootFluxes();
 
   // Soil respiration
   calcSoilRespiration(climate->tsoil, envi.soilWater, params.soilWHC);
@@ -1337,21 +1304,23 @@ void calculateFluxes(void) {
     calcMethaneFlux();
   }
 
+  // Check carbon flux limitations before moving to nitrogen
+  checkCarbonLimitations();
+
   // Nitrogen cycle
   //
   // Many of the nitrogen fluxes depend on carbon and water flux calculations,
   // so make sure this stays at the bottom of this function (or after the
   // carbon and water calcs, at least).
   if (ctx.nitrogenCycle) {
+    // Second pass for events: nitrogen effects
+    processEventsForNitrogen(event);
+    // General nitrogen fluxes
     calcNitrogenFluxes();
   }
 
   // Check limitations; must be after all flux calcs
   checkLimitations();
-
-  // Delayed write needed due to N limitation check - leafOn value may have
-  // changed
-  writeLeafOnEventIfNeeded();
 }
 
 // /////////////////////// //
@@ -1364,11 +1333,12 @@ void calculateFluxes(void) {
 //  which var is treated as 0
 void ensureNonNegative(double *var, double minVal, const char *label) {
   if (*var < minVal) {
-    if (fabs(*var) > EPS) {  // Don't print the zeros
-      logWarning(
-          "Non-negative stock constraint applied for %s (value %8.5f set "
-          "to zero) year %d day %d time %6.3f\n",
+    if (*var < -EPS) {  // Don't print the zeros
+      logError(
+          "Non-negative stock constraint violated for %s (value %8.5f) year "
+          "%d day %d time %6.3f\n",
           label, *var, climate->year, climate->day, climate->time);
+      exit(EXIT_CODE_INTERNAL_ERROR);
     }
     *var = 0.;
   }
@@ -1423,39 +1393,12 @@ void ensureNonNegativeStocks(void) {
  * Initialize trackers at start of simulation
  */
 void initTrackers(void) {
-  trackers.gpp = 0.0;
-  trackers.rtot = 0.0;
-  trackers.ra = 0.0;
-  trackers.rh = 0.0;
-  trackers.npp = 0.0;
-  trackers.nee = 0.0;
-  trackers.yearlyGpp = 0.0;
-  trackers.yearlyRtot = 0.0;
-  trackers.yearlyRa = 0.0;
-  trackers.yearlyRh = 0.0;
-  trackers.yearlyNpp = 0.0;
-  trackers.yearlyNee = 0.0;
-  trackers.totGpp = 0.0;
-  trackers.totRtot = 0.0;
-  trackers.totRa = 0.0;
-  trackers.totRh = 0.0;
-  trackers.totNpp = 0.0;
-  trackers.totNee = 0.0;
-  trackers.evapotranspiration = 0.0;
+  // Set everything to zero; make sure get them all when new ones are added
+  trackers = (struct TrackerVars){0};
+
+  // Now, update the non-zero entries
   trackers.soilWetnessFrac = envi.soilWater / params.soilWHC;
-  trackers.rSoil = 0.0;
-  trackers.woodCreation = 0.0;
-
-  trackers.rRoot = 0.0;
-
-  trackers.rAboveground = 0.0;
-
-  trackers.yearlyLitter = 0.0;
-  trackers.gdd = 0.0;
   trackers.lastYear = -1;
-  trackers.nLeaching = 0.0;
-  trackers.nFixation = 0.0;
-  trackers.nUptake = 0.0;
 }
 
 /**
@@ -1505,7 +1448,6 @@ void updateTrackers(double oldSoilWater) {
   trackers.totNpp += trackers.npp;
   trackers.totNee += trackers.nee;
   trackers.woodCreation = fluxes.woodCreation * climate->length;
-  trackers.n2o = fluxes.nVolatilization * climate->length;
 
   trackers.methane =
       (fluxes.soilMethane + fluxes.litterMethane) * climate->length;
@@ -1522,7 +1464,7 @@ void updateTrackers(double oldSoilWater) {
 
   // If we get another event flux in this function, we should create an
   // updateTrackersForEvents() function in events.c|h
-  trackers.yearlyLitter += fluxes.leafLitter + fluxes.eventLeafOffLitter;
+  trackers.yearlyLitter += getLeafLitterFlux() + fluxes.eventLeafOffLitterC;
 
   if (ctx.gdd) {
     trackers.gdd += climate->gdd;
@@ -1530,10 +1472,16 @@ void updateTrackers(double oldSoilWater) {
     trackers.gdd = 0.0;
   }
 
+  double mean_npp = getMeanTrackerMean(meanNPP);
+  trackers.meanNPP = mean_npp;
+
   // N cycle trackers
-  trackers.nLeaching = fluxes.nLeaching * climate->length;
-  trackers.nFixation = fluxes.nFixation * climate->length;
-  trackers.nUptake = fluxes.nUptake * climate->length;
+  if (ctx.nitrogenCycle) {
+    trackers.n2o = fluxes.nVolatilization * climate->length;
+    trackers.nLeaching = fluxes.nLeaching * climate->length;
+    trackers.nFixation = fluxes.nFixation * climate->length;
+    trackers.nUptake = fluxes.nUptake * climate->length;
+  }
 }
 
 // initialize phenology tracker structure, based on day of year of first climate
@@ -1567,7 +1515,39 @@ void initPhenologyTrackers(void) {
                                                // this year
 }
 
+// Check that woodC and total root C are both positive and that there was no
+// terminating harvest
+int hasSufficientBiomass(void) {
+  // If there was a harvest termination event, the answer is no
+  if (eventTrackers.harvestTrackers.totalFracRemoved +
+          eventTrackers.harvestTrackers.totalFracTransferred >
+      1.0 - TINY) {
+    return 0;
+  }
+
+  double totalWoodC = getTotalWoodC();
+  double totalRootC = envi.fineRootC + envi.coarseRootC;
+  // We want to check that both plantWoodC AND totalWoodC are positive, as well
+  // as totalRootC
+  return envi.plantWoodC > TINY && totalWoodC > TINY && totalRootC > TINY;
+}
+
+void initPlantSurvivalTracker(void) {
+  if (hasSufficientBiomass()) {
+    plantSurvivalTracker.isAlive = 1;
+  } else {
+    plantSurvivalTracker.isAlive = 0;
+  }
+}
+
 void updateMeanTrackers(void) {
+  if (!plantSurvivalTracker.isAlive) {
+    // If the plant is dead, there's no NPP to add
+    // In particular, if the plant JUST died (likely via harvest), we want to
+    // avoid the lingering NPP from that time step.
+    return;
+  }
+
   double npp;  // net primary productivity, g C * m^-2 ground area * day^-1
   int err;
 
@@ -1611,7 +1591,7 @@ void updateMainPools(void) {
   double r_a = fluxes.rVeg + fluxes.rFineRoot + fluxes.rCoarseRoot;
   double nppAllocations = fluxes.leafCreation + fluxes.woodCreation +
                           fluxes.fineRootCreation + fluxes.coarseRootCreation;
-  envi.plantWoodCStorageDelta +=
+  envi.plantCAccountingDelta +=
       ((fluxes.photosynthesis - r_a) - nppAllocations) * climate->length;
   envi.plantWoodC += (fluxes.woodCreation - fluxes.woodLitter -
                       fluxes.leafOnCreationFromWood) *
@@ -1622,7 +1602,7 @@ void updateMainPools(void) {
   //     L_L = fluxes.leafLitter
   // Note: we have split leafCreation into two parts
   envi.plantLeafC +=
-      (fluxes.leafCreation + fluxes.leafOnCreation - fluxes.leafLitter) *
+      (fluxes.leafCreation + fluxes.leafOnCreation - getLeafLitterFlux()) *
       climate->length;
 
   // :: from [1], eq (A4), where:
@@ -1663,7 +1643,7 @@ void updatePoolsForSoil(void) {
         ctx.carbonSaturation ? unitClip(envi.soilC / params.soilCSaturation)
                              : 0.0;
     // :: from [2], litter model description
-    envi.litterC += (fluxes.woodLitter + fluxes.leafLitter +
+    envi.litterC += (fluxes.woodLitter + getLeafLitterFlux() +
                      (soilInputs * saturationFraction) - fluxes.litterToSoil -
                      fluxes.rLitter - fluxes.litterMethane) *
                     climate->length;
@@ -1675,12 +1655,12 @@ void updatePoolsForSoil(void) {
     // Normal pool (single pool, no microbes)
     // :: from [1] (and others, TBD), eq (A3), where:
     //     L_w = fluxes.woodLitter
-    //     L_l = fluxes.leafLitter
+    //     L_l = fluxes.leafLitter + fluxes.leafOffLitter
     //     R_h = fluxes.rSoil
     // :: from [3], root terms
     envi.soilC +=
         (fluxes.coarseRootLoss + fluxes.fineRootLoss + fluxes.woodLitter +
-         fluxes.leafLitter - fluxes.rSoil - fluxes.soilMethane) *
+         getLeafLitterFlux() - fluxes.rSoil - fluxes.soilMethane) *
         climate->length;
   }
 
@@ -1694,6 +1674,106 @@ void updatePoolsForSoil(void) {
                       climate->length;
   envi.fineRootC +=
       (fluxes.fineRootCreation - fluxes.fineRootLoss) * climate->length;
+}
+
+/*!
+ * Simple check for plant death, to perform needed cleanup.
+ *
+ * This avoids mistaken warnings in succeeding steps. Also checks for plant
+ * reemergence (say, after a planting)
+ */
+void checkForMortality(void) {
+  // Transition check 1: plant was dead, but is back
+  if (!plantSurvivalTracker.isAlive) {
+    if (hasSufficientBiomass()) {
+      // It's back!
+      plantSurvivalTracker.isAlive = 1;
+    }
+    // No cleanup needed for this transition
+    return;
+  }
+
+  // Transition check 2: plant was alive, but is now dead
+
+  // Plant was alive last time step - are you still there?
+  if (!hasSufficientBiomass()) {
+    plantSurvivalTracker.isAlive = 0;
+    double len = climate->length;
+    double totalWoodC = getTotalWoodC();
+    double totalRootC = envi.fineRootC + envi.coarseRootC;
+    HarvestTrackers *ht = &eventTrackers.harvestTrackers;
+    int harvestOccurred =
+        ht->totalFracRemoved + ht->totalFracTransferred >= TINY;
+    if (harvestOccurred) {
+      logInfo("Plant mortality detected after harvest event: total fraction "
+              "removed %.3f total fraction transferred %.3f on year %d day %d "
+              "time %6.3f; zeroing out biomass pools\n",
+              ht->totalFracRemoved, ht->totalFracTransferred, climate->year,
+              climate->day, climate->time);
+    } else {
+      logWarning(
+          "Plant mortality detected as wood or total root carbon is zero "
+          "or negative: woodC %f totalWoodC %f coarseRootC %f fineRootC %f "
+          "year %d day %d time %6.3f; zeroing out biomass pools\n",
+          envi.plantWoodC, totalWoodC, envi.coarseRootC, envi.fineRootC,
+          climate->year, climate->day, climate->time);
+    }
+
+    // Move remnants to litter/soil as appropriate. Note we add all pools, even
+    // if some are negative, as we should for mass balance. Given that there are
+    // multiple processes being modeled, it's believable that there may be a bit
+    // of overshoot when a plant dies - for example, a 100% harvest event with
+    // any overall loss (respiration, turnover).
+
+    // Also, if there was a harvest, reduce by the appropriate removal fraction
+    // (For no harvest, these will be 1)
+    double aboveRemovalReduction = (1 - ht->totalFracRemovedAbove);
+    double belowRemovalReduction = (1 - ht->totalFracRemovedBelow);
+
+    envi.soilC += totalRootC * belowRemovalReduction;
+    double aboveC =
+        envi.plantWoodC + envi.plantLeafC + envi.plantCAccountingDelta;
+    if (ctx.litterPool) {
+      envi.litterC += aboveC * aboveRemovalReduction;
+    } else {
+      envi.soilC += aboveC * aboveRemovalReduction;
+    }
+    fluxes.eventOutputC += (aboveC * ht->totalFracRemovedAbove +
+                            totalRootC * ht->totalFracRemovedBelow) /
+                           len;
+
+    if (ctx.nitrogenCycle) {  // litter pool implied
+      double aboveN =
+          envi.plantWoodC / params.woodCN + envi.plantLeafC / params.leafCN;
+      double belowN =
+          envi.fineRootC / params.fineRootCN + envi.coarseRootC / params.woodCN;
+      envi.soilOrgN += belowN * belowRemovalReduction;
+      envi.litterN += aboveN * aboveRemovalReduction + envi.plantStorageN;
+      fluxes.eventOutputN += (aboveN * ht->totalFracRemovedAbove +
+                              belowN * ht->totalFracRemovedBelow) /
+                             len;
+    }
+
+    // Force pools to zero
+    envi.plantWoodC = 0.0;
+    envi.plantLeafC = 0.0;
+    envi.coarseRootC = 0.0;
+    envi.fineRootC = 0.0;
+    envi.plantCAccountingDelta = 0.0;
+    if (ctx.nitrogenCycle) {
+      envi.plantStorageN = 0.0;
+    }
+    // Reset mean npp tracker to zero; there's nothing to grow
+    resetMeanTracker(meanNPP, 0.0);
+
+    if (ctx.events) {
+      writeComputedEventOut(climate->year, climate->day,
+                            eventTypeToString(PLANTDEATH), 4,
+                            "harvestFracRemoved", ht->totalFracRemoved,
+                            "harvestFracTransferred", ht->totalFracTransferred,
+                            "totalWoodC", totalWoodC, "totalRootC", totalRootC);
+    }
+  }
 }
 
 void updatePoolsAndBalance() {
@@ -1718,15 +1798,16 @@ void updatePoolsAndBalance() {
     updateNitrogenPools();
   }
 
-  // Calc total C and N after pool updates
-  updateBalanceTrackerPostUpdate();
+  // Check for obvious plant death (wood and/or roots at zero); also
+  // correct for harvest termination
+  checkForMortality();
 
-  // Verify none of our stocks have gone negative (set any that are to zero).
+  // Verify none of our stocks have gone negative; exits on a real violation,
+  // and zeroes values within rounding error of zero
   ensureNonNegativeStocks();
 
-  // Calc total C and N after non-negative check, and total system inputs and
-  // outputs
-  updateBalanceTrackerPostClamp();
+  // Calc total C and N after pool updates, and total system inputs and outputs
+  updateBalanceTrackerPostUpdate();
 
   // Perform balance check
   checkBalance();
@@ -1748,17 +1829,16 @@ void updateState(void) {
   double oldSoilWater = envi.soilWater;
 
   ///////////////////////
-  // 1. Calculate Fluxes
-
+  // 0. Per-step init
   // Reset all fluxes to zero before calculating anything this time step.
   resetFluxes();
+  // Set plant health
+  initPlantSurvivalTracker();
 
-  // All event handling, which is modeled as fluxes. Note that we have this
-  // before the other fluxes so that everything is in place when we consider
-  // N limitation at the end of calculateFluxes().
-  processEvents();
+  ///////////////////////
+  // 1. Calculate Fluxes
 
-  // All non-event fluxes
+  // All modeled fluxes, including events
   calculateFluxes();
 
   ///////////////////////
@@ -1775,6 +1855,11 @@ void updateState(void) {
   updateMeanTrackers();
 
   updateEventTrackers();
+
+  ///////////////////////
+  // 4. Write to events file
+  // Write all of today's events, after all limitations are checked
+  writeEventsOut();
 }
 
 // See sipnet.h
@@ -1785,8 +1870,7 @@ void setupModel(void) {
   // moisture-saturated soil, and soil C = init. soil C params.baseSoilResp =
   // ((5.2 * 365.0)/params.soilInit)/params.soilRespQ10;
 
-  // ensure that all the allocation parameters sum up to something less than
-  // one:
+  // Validate input allocations and calculate the coarse-root remainder.
   ensureAllocation();
 
   ///
@@ -1806,7 +1890,7 @@ void setupModel(void) {
 
   envi.plantWoodC =
       (1 - params.coarseRootFrac - params.fineRootFrac) * params.plantWoodInit;
-  envi.plantWoodCStorageDelta = 0.0;
+  envi.plantCAccountingDelta = 0.0;
   envi.plantLeafC = params.laiInit * params.leafCSpWt;
 
   if (ctx.litterPool) {
@@ -1874,9 +1958,13 @@ void setupModel(void) {
 }
 
 // See sipnet.h
-void runModelOutput(FILE *out, OutputItems *outputItems, int printHeader) {
+void runModelOutput(FILE *out, DebugLogFiles *debugLogFiles,
+                    OutputItems *outputItems, int printHeader) {
   if ((out != NULL) && printHeader) {
     outputHeader(out);
+  }
+  if (printHeader) {
+    outputDebugHeaders(debugLogFiles);
   }
 
   setupModel();
@@ -1890,6 +1978,7 @@ void runModelOutput(FILE *out, OutputItems *outputItems, int printHeader) {
     if (out != NULL) {
       outputState(out, climate->year, climate->day, climate->time);
     }
+    outputDebugState(debugLogFiles, climate->year, climate->day, climate->time);
     if (outputItems != NULL) {
       writeOutputItemValues(outputItems);
     }
@@ -1897,6 +1986,16 @@ void runModelOutput(FILE *out, OutputItems *outputItems, int printHeader) {
       restartNoteProcessedClimateStep(climate);
     }
     climate = climate->nextClim;
+  }
+
+  // No later climate step can catch an event still pending at end of input.
+  EventNode *pendingEvent = getCurrentEvent();
+  if (ctx.events && pendingEvent != NULL) {
+    logError("Agronomic event found for year: %d day: %d that does not "
+             "have a corresponding record in the climate file "
+             "(end of climate data)\n",
+             pendingEvent->year, pendingEvent->day);
+    exit(EXIT_CODE_INPUT_FILE_ERROR);
   }
 
   if (outputItems != NULL) {
@@ -1921,6 +2020,8 @@ void initModel(ModelParams **modelParams, const char *paramFile,
   readParamData(modelParams, paramFile);
   readClimData(climFile);
 
+  initDebugArrays();
+
   meanNPP = newMeanTracker(0, MEAN_NPP_DAYS, MEAN_NPP_MAX_ENTRIES);
 }
 
@@ -1934,5 +2035,6 @@ void cleanupModel() {
     closeEventOutFile();
   }
 
+  freeDebugArrays();
   freeContextMetadata();
 }

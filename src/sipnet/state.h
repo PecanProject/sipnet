@@ -459,7 +459,7 @@ typedef struct Environment {
   // (above) and a new pool to track non-nitrogen-affecting changes over time.
   // As this is a delta, it can be negative. Note that the actual "wood carbon"
   // is the sum of these two pools.
-  double plantWoodCStorageDelta;
+  double plantCAccountingDelta;
 } Envi;
 
 // Global var
@@ -473,7 +473,7 @@ typedef struct FluxVars {
 
   // GROSS photosynthesis (g C * m^-2 ground area * day^-1)
   double photosynthesis;
-  // Leaf fall (g C * m^-2 ground area * day^-1)
+  // Leaf fall (g C * m^-2 ground area * day^-1); excludes leaf-off events
   double leafLitter;
   // Wood flux to litter (g C * m^-2 ground area * day^-1)
   double woodLitter;
@@ -550,6 +550,9 @@ typedef struct FluxVars {
   // Portion of leaf-on creation C that comes from wood C (the rest comes from
   // coarse root C)
   double leafOnCreationFromWood;
+  // leaf fall from calculated leaf off 'events' (gdd, soil temp, day of year)
+  // (g C * m^-2 grount area * day^-1)
+  double leafOffLitter;
 
   // ****************************************
   // Fluxes for nitrogen cycle
@@ -583,6 +586,9 @@ typedef struct FluxVars {
   // Plant N stored in a leaf-off event
   double leafOffNResorption;
 
+  // Plant N stored when mean NPP is < 0
+  double reductionNResorption;
+
   // ****************************************
   // Fluxes for event handling
   //  - event fluxes tracked as part of modeling from [4]
@@ -592,6 +598,8 @@ typedef struct FluxVars {
   double eventLeafC;
   // plantWoodC addition
   double eventWoodC;
+  // N-free accounting carbon removed by harvest
+  double eventAccountingC;
   // plantFineRootC addition
   double eventFineRootC;
   // plantCoarseRootC addition
@@ -610,6 +618,16 @@ typedef struct FluxVars {
   double eventSoilOrgN;
   // nitrogen added to litter N pool
   double eventLitterN;
+
+  // HARVEST TRACKING
+  // The event* version of these fluxes are modified by fert events, so (for
+  // now) we need separate fluxes for harvest as we delay logging those events.
+  // We won't need these anymore if/when we move the big-delta events to their
+  // own separate handling post pool update.
+  double harvestSoilC;
+  double harvestLitterC;
+  double harvestLitterN;
+
   // MASS BALANCE HELPERS
   // Total system carbon input, for mass balance checks
   double eventInputC;
@@ -619,13 +637,17 @@ typedef struct FluxVars {
   double eventInputN;
   // Total system nitrogen output, for mass balance checks
   double eventOutputN;
+
+  // LEAF ON/OFF FLUXES
   // Transfer from woodC to leafC from a leaf-on event
   double eventLeafOnCreation;
   // Portion of leaf-on creation C that comes from wood C (the rest comes from
   // coarse root C)
   double eventLeafOnCreationFromWood;
   // Transfer from leafC to soil/litter from a leaf-off event
-  double eventLeafOffLitter;
+  double eventLeafOffLitterC;
+  // Transfer from leafN to soil/litter from a leaf-off event
+  double eventLeafOffLitterN;
   // Resorption of leaf N from a leaf-off event
   double eventLeafOffNResorption;
 
@@ -715,6 +737,8 @@ typedef struct TrackerVars {  // variables to track various things
   // g N * m^-2 N taken up by plants from soil mineral N pool
   double nUptake;
 
+  // This is mostly for debugging
+  double meanNPP;
 } Trackers;
 
 // Global var
@@ -737,5 +761,16 @@ typedef struct PhenologyTrackersStruct {
 
 // Global var
 extern PhenologyTrackers phenologyTrackers;
+
+// Global var
+typedef struct PlantSurvivalStruct {
+  int isAlive;
+} PlantSurvivalTracker;
+
+extern PlantSurvivalTracker plantSurvivalTracker;
+
+double getTotalWoodC(void);
+
+double getLeafLitterFlux(void);
 
 #endif  // SIPNET_STATE_H

@@ -11,7 +11,7 @@ COMMON_CFILES:=context.c logging.c modelParams.c util.c
 COMMON_CFILES:=$(addprefix src/common/, $(COMMON_CFILES))
 COMMON_OFILES=$(COMMON_CFILES:.c=.o)
 
-SIPNET_CFILES:=sipnet.c cli.c depeffects.c events.c frontend.c limitations.c nitrogen.c outputItems.c restart.c runmean.c state.c balance.c
+SIPNET_CFILES:=sipnet.c cli.c debug_log.c depeffects.c events.c frontend.c limitations.c nitrogen.c outputItems.c restart.c runmean.c state.c balance.c
 SIPNET_CFILES:=$(addprefix src/sipnet/, $(SIPNET_CFILES))
 SIPNET_OFILES=$(SIPNET_CFILES:.c=.o)
 SIPNET_LIBS=-lsipnet_common
@@ -39,6 +39,13 @@ all: sipnet document
 
 # Build documentation with both Doxygen and Mkdocs
 document: .doxygen.stamp .mkdocs.stamp
+
+# Verify tutorial scenarios and refresh the saved plots on demand.
+PYTHON ?= python3
+tutorial:
+	$(PYTHON) examples/first-experiment/render.py
+
+.PHONY: tutorial
 
 # Only update docs if source files or Doxyfile have changed
 .doxygen.stamp: $(DOXYFILE) $(CFILES)
@@ -104,6 +111,7 @@ $(SIPNET_TEST_DIRS_CLEAN):
 	$(MAKE) -C $(basename $@) clean
 
 cleanall: clean testclean
+	rm -f ./tests/smoke/*/debug*.log
 
 .PHONY: all clean help document exec cleanall \
 		test testbuild $(SIPNET_TEST_DIRS) $(SIPNET_TEST_DIRS_RUN) testclean $(SIPNET_TEST_DIRS_CLEAN) testrun smoke unit
@@ -115,6 +123,7 @@ help:
 	@echo "  sipnet       - (also default target) Build the sipnet executable; see sipnet.in in the src/sipnet"
 	@echo "                 directory for a sample input file"
 	@echo "  document     - Generate documentation (via doxygen and mkdocs)"
+	@echo "  tutorial     - Run tutorial scenarios and regenerate figures"
 	@echo "  all          - Build sipnet executable and the documentation"
 	@echo "  clean        - Remove compiled files, executables, and documentation"
 	@echo "  depend       - Generate build dependency information for source files and append to Makefile"
@@ -124,6 +133,7 @@ help:
 	@echo "  testrun      - Run the unit tests (per-directory runners)"
 	@echo "  unit         - Build and run unit tests (wrapper with summary)"
 	@echo "  smoke        - Run smoke tests (end-to-end diffs)"
+	@echo "  smokedebug   - Run smoke tests (end-to-end diffs) with debug logging"
 	@echo "  testclean    - Clean build artifacts and executables from the unit tests"
 	@echo "  cleanall     - Run both clean and testclean"
 
@@ -133,6 +143,9 @@ unit: sipnet testbuild
 
 smoke: sipnet
 	./tests/smoke/run_smoke.sh
+
+smokedebug: sipnet
+	./tests/smoke/run_smoke.sh debug
 
 # Combined verification target
 test: sipnet testbuild

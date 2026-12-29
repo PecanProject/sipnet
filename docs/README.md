@@ -20,6 +20,8 @@ SIPNET (Simplified Photosynthesis and Evapotranspiration Model) is a lightweight
 
 - Browse the latest published documentation: https://pecanproject.github.io/sipnet/
 - **Getting started:** Follow the [quick-start guide](user-guide/getting-started.md) to install prerequisites, compile, and run smoke tests.
+- **New user tutorial:** [Get started with the Russell Ranch example](user-guide/tutorial-1.md): learn the inputs, run SIPNET, change a parameter, and compare results using Python or the interactive viewer.
+- **Interactive output:** [Explore results with the SIPNET viewer](user-guide/tutorial-2.md), including irrigation overlays and side-by-side scenario inspection.
 - **Running the model:** The [user guide](user-guide/running-sipnet.md) explains configuration, climate/parameter files, and runtime options, with dedicated pages for [inputs](user-guide/model-inputs.md) and [outputs](user-guide/model-outputs.md).
 - **Understanding the code:** The [developer docs](model-structure.md) describe architecture, while sections on [testing](developer-guide/testing.md) and [CLI extensions](developer-guide/cli-options.md) cover contributions.
 - **Project practices:** Review the [Contributing guide](CONTRIBUTING.md), [Code of Conduct](CODE_OF_CONDUCT.md), and [Changelog](CHANGELOG.md) before opening PRs or issues.
@@ -57,4 +59,4 @@ SIPNET is distributed under the BSD 3-Clause license—see [LICENSE](https://git
 - [v2.0.0 “Add Events and Refactor”](https://github.com/PecanProject/sipnet/releases/tag/v2.0.0): major refactor to add event system for managed ecosystems, modularize code, and improve build/test infrastructure.
 - [v1.2.0 “fAPAR assimilation”](https://github.com/PecanProject/sipnet/releases/tag/v1.2.0): MODIS-derived fAPAR assimilation for joint NEE + remote sensing workflows (Zobitz 2014).
 - [v1.1.0 “Roots and Microbes”](https://github.com/PecanProject/sipnet/releases/tag/v1.1.0): microbial soil respiration, root pools, and joint CO₂/H₂O assimilation (Moore 2008; Zobitz 2008).
-- [v1.0.0 “First release”](https://github.com/PecanProject/sipnet/releases/tag/v1.0.0): baseline Braswell (2005) model with with improved hydrology, evergreen phenology (Sacks 2006), and respiration partitioning (Sacks 2007).
+- [v1.0.0 “First release”](https://github.com/PecanProject/sipnet/releases/tag/v1.0.0): baseline Braswell (2005) model with improved hydrology, evergreen phenology (Sacks 2006), and respiration partitioning (Sacks 2007).

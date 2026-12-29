@@ -15,14 +15,49 @@ sections to include in release notes:
 
 ### Fixed
 
+- Prevent zero carbon transfers from producing non-finite nitrogen fluxes when
+  litter or soil carbon pools are empty.
+
 ### Changed
 
 ### Removed
 
-### Git SHA
 -->
 
 ## [Unreleased]
+
+### Added
+
+- Model-level nitrogen limitation tests covering coincident harvest, leaf, and
+  fertilizer events, NPP signs, nitrogen availability, and flooding. (#415)
+
+### Fixed
+- Reject agronomic events after the final climate date instead of silently skipping them. (#440)
+- Reject configuration keys longer than 255 alphanumeric characters before
+  overflowing the normalization buffer. (#439)
+- Reject empty or oversized effective `FILE_PREFIX` values before constructing
+  filenames, preserving command-line overrides and legacy aliases. (#437)
+- Validate all input event records for calculated-phenology conflicts and
+  same-day planting/harvest, resetting daily checks when leaf events start a new
+  date. (#431)
+- Report missed agronomic events immediately across year boundaries instead of silently blocking later events. (#428)
+- Return a non-zero exit status from the unit test runner when a test fails or is missing. (#433)
+- Report restart checkpoint write or close failures and exit with file write error status 11, including in quiet mode. (#427)
+- Restore format specifiers for stock value in `ensureNonNegative()` error logging to align arguments and prevent undefined behavior. (#406)
+- Terminating harvest events will now remove all biomass at end of time step, instead of allowing small amounts to remain in the plant pools due to growth in that step. (#400)
+- Leaf-off mechanics refined to ensure that leaf-off events do not remove more leaf carbon than is available in the leaf pool. (#400)
+
+- Require strictly positive leaf, wood, and fine-root NPP allocations during model setup and allow a zero coarse-root remainder (#405, PR #445).
+- Reject nonfinite supplied model parameters and NPP allocation inputs (#405).
+
+### Changed
+- SIPNET will now error instead of warning when an environment pool goes negative. This is a change from previous behavior where SIPNET would log a warning and continue running. (#398)
+- SIPNET now errors and exits when a mass balance check failure occurs, instead of logging a warning and continuing (#414)
+- Removed the stock clamping adjustment from the mass balance check (#425)
+
+### Removed
+
+## **SIPNET [2.2.0] - "Carbon and Nitrogen in Sync"**
 
 ### Added
 
@@ -30,21 +65,30 @@ sections to include in release notes:
 - `leafon` and `leafoff` events for tracking phenological transitions (#326)
 - `leafon` limited by available carbon and nitrogen; N storage pool; N resorption on `leafoff` (#337)
 - New required parameter `leafOnReallocFrac` to control how much of wood and coarse root carbon is reallocated to leaves on `leafon` (#337)
+- New required nitrogen-cycle parameters `plantStorageNInit` and `leafNResorptionFrac` (#337)
 - `carbonSaturation` cli option and calculation of soil and litter carbon pools that observes soil carbon saturating behavior (#301)
-
+- New `--debug-log` CLI option to enable debug logging (#352)
+- Ability to create derived columns in `sipnet-view` (#355)
+- New `sipnet-debug-view` tool for visualizing SIPNET debug output files (#359)
+- Plant mortality check with transfer of remaining carbon and nitrogen to litter and soil pools and a `plantdeath` record in `events.out` (#359)
+- Guard against negative mineral N due to volatilization and/or leaching (#375)
+- `lai` as an output column in `sipnet.out` (#394)
 ### Fixed
+
+- Preserve nitrogen balance during leaf-on when leaf C:N exceeds wood C:N (#381)
 
 ### Changed
 
 - Renamed the CLI option `--file-name` to `--file-prefix` for clarity while keeping `--file-name` as a backward-compatible alias (#320)
+- Values in `events.out` changed to pool deltas rather than flux amounts (#349)
+- Updated handling of carbon NPP accounting (#359, #368)
 
 ### Removed
 
-- Schema version from restart checkpoint format; model version is sufficient (#338)
+- Schema version from restart checkpoint format; model version is sufficient (#341)
+- Resorbed nitrogen from leaf-off events in events.out (this value can be calculated from leaf-off carbon and parameters) (#368)
 
-### Git SHA
-
-## **SIPNET 2.1.0 - "Nitrogen Cycle, Methane, and Restart"**
+## **SIPNET [2.1.0] - "Nitrogen Cycle, Methane, and Restart"**
 
 ### Added
 
@@ -88,10 +132,7 @@ sections to include in release notes:
 - `microbes` option and functionality (#257)
 - 'Notes' line at top of `sipnet.out` header (#267)
 
-### Git SHA
-[TBD]
-
-## **SIPNET 2.0.0 - "SIPNET Overhaul"**
+## **SIPNET [2.0.0] - "SIPNET Overhaul"**
 
 ### Added
 
@@ -139,10 +180,7 @@ sections to include in release notes:
 - Removed `soilWetness` mode (#127)
 - Removed obsolete model params; sipnet now warns on unknown params in the params file (#124)
 
-### Git SHA
-[TBD]
-
-## **SIPNET 1.3.0 - "Event Handler"**
+## **SIPNET [1.3.0] - "Event Handler"**
 
 v1.3.0 represents the initial development of support for agricultural management events.
 
@@ -157,10 +195,7 @@ v1.3.0 represents the initial development of support for agricultural management
 - Update Doxyfile
 - Add `make help`.
 
-### Git SHA
-8ff893e61d69d0374bdf0fa14d156fd621c40eb4
-
-## **SIPNET 1.2.1 - "Add LICENSE and minor fixes"**
+## **SIPNET [1.2.1] - "Add LICENSE and minor fixes"**
 
 ### Added
 
@@ -172,10 +207,7 @@ v1.3.0 represents the initial development of support for agricultural management
 - Minor fixes prior to agricultural management implementation.
 - Bug fix for output formatting (identified by @Qianyuxuan).
 
-### Git SHA
-0c77ce863ac61113740c759dbe502a74e2d64edf
-
-## **SIPNET 1.2.0 - "fAPAR assimilation"**
+## **SIPNET [1.2.0] - "fAPAR assimilation"**
 
 ### Added
 
@@ -185,10 +217,7 @@ v1.3.0 represents the initial development of support for agricultural management
 
 Zobitz, J.M., David J.P. Moore, Tristan Quaife, Bobby H. Braswell, Andrew Bergeson, Jeremy A. Anthony, and Russell K. Monson. 2014. “Joint Data Assimilation of Satellite Reflectance and Net Ecosystem Exchange Data Constrains Ecosystem Carbon Fluxes at a High-Elevation Subalpine Forest.” Agricultural and Forest Meteorology 195–196 (September):73–88. https://doi.org/10.1016/j.agrformet.2014.04.011.
 
-### Git SHA
-97a225956775035506f573a29c7022de8d7d269d
-
-## **SIPNET 1.1.0 - "Roots and Microbes"**
+## **SIPNET [1.1.0] - "Roots and Microbes"**
 
 **Moore et al. (2008)**
 
@@ -207,7 +236,7 @@ Moore, David J.P., Jia Hu, William J. Sacks, David S. Schimel, and Russell K. Mo
 
 Zobitz, J. M., D. J. P. Moore, W. J. Sacks, R. K. Monson, D. R. Bowling, and D. S. Schimel. 2008. “Integration of Process-Based Soil Respiration Models with Whole-Ecosystem CO2 Measurements.” Ecosystems 11 (2): 250–69. https://doi.org/10.1007/s10021-007-9120-1.
 
-## **SIPNET 1.0.0 - "SIPNET First Release"**
+## **SIPNET [1.0.0] - "SIPNET First Release"**
 
 The first release of SIPNET reflected a series of improvements over the original SIPNET model (Braswell et al., 2005).
 The model was developed by Bill Sacks and Dave Moore, with contributions from John Zobitz. The model was parameterized using data from the Harvard Forest flux tower using MCMC (Sacks et al., 2006).
@@ -230,9 +259,6 @@ The model was designed to simulate the carbon and water cycles of a forest ecosy
 - Shut down photosynthesis and foliar respiration when soil temperature < threshold.
 - Partition autotrophic and heterotrophic respiration.
 
-### Git SHA
-47d6546e245384dbda7e981a3bc8b729d4f756fc
-
 ### Publications
 
 Braswell, Bobby H., William J. Sacks, Ernst Linder, and David S. Schimel. 2005. “Estimating Diurnal to Annual Ecosystem Parameters by Synthesis of a Carbon Flux Model with Eddy Covariance Net Ecosystem Exchange Observations.” Global Change Biology 11 (2): 335–55. https://doi.org/10.1111/j.1365-2486.2005.00897.x.
@@ -243,3 +269,13 @@ Sacks, William J., David S. Schimel, Russell K. Monson, and Bobby H. Braswell. 2
 
 ### Changed
 - Renamed n2oFlux output column to n2o and converted from flux (rate) to timestep-integrated amount.
+
+[Unreleased]: https://github.com/PecanProject/sipnet/compare/v2.1.0...HEAD
+[2.2.0]: `https://github.com/PecanProject/sipnet/compare/v2.1.0...v2.2.0`
+[2.1.0]: https://github.com/PecanProject/sipnet/compare/v2.0.0...v2.1.0
+[2.0.0]: https://github.com/PecanProject/sipnet/compare/v1.3.0...v2.0.0
+[1.3.0]: https://github.com/PecanProject/sipnet/compare/v1.2.1...v1.3.0
+[1.2.1]: https://github.com/PecanProject/sipnet/compare/v1.2.0...v1.2.1
+[1.2.0]: https://github.com/PecanProject/sipnet/compare/v1.1.0...v1.2.0
+[1.1.0]: https://github.com/PecanProject/sipnet/compare/v1.0.0...v1.1.0
+[1.0.0]: https://github.com/PecanProject/sipnet/releases/tag/v1.0.0
