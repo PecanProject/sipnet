@@ -25,7 +25,7 @@ The "original" smoke test, this is a simple run at Niwot Ridge(?), using out-of-
 
 There are four runs near [Russell Ranch](https://russellranch.ucdavis.edu/).
 Runs 1 to 3 cover 2016–2017 at a site ~8.5 km NNE of Russell Ranch.
-Run 4 uses inputs from a SIPNET ensemble run for the Russell Ranch Century Experiment, covering 2000–2014 with
+Run 4 uses inputs from a SIPNET ensemble run for the Russell Ranch Century Experiment, covering 2000–2003 with
 planting, fertilization, irrigation and harvest events.
 These runs attempt to span the various modeling options available in SIPNET, as indicated in the table below.
 
