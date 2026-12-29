@@ -30,6 +30,9 @@ sections to include in release notes:
 
 - Model-level nitrogen limitation tests covering coincident harvest, leaf, and
   fertilizer events, NPP signs, nitrogen availability, and flooding. (#415)
+- Re-enabled the `russell_4` smoke test with Russell Ranch Century Experiment
+  inputs (2000–2014), running with events, litter pool, anaerobic, and
+  nitrogen cycle on. (#290)
 
 ### Fixed
 - Reject agronomic events after the final climate date instead of silently skipping them. (#440)
