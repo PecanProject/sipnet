@@ -27,6 +27,8 @@ There are four runs near [Russell Ranch](https://russellranch.ucdavis.edu/).
 Runs 1 to 3 cover 2016–2017 at a site ~8.5 km NNE of Russell Ranch.
 Run 4 uses inputs from a SIPNET ensemble run for the Russell Ranch Century Experiment, covering 2000–2003 with
 planting, fertilization, irrigation and harvest events.
+Its `events.in` has one event per date and type: the mean of each field across the replicate plots in the run file,
+rounded to the precision of the source rows.
 These runs attempt to span the various modeling options available in SIPNET, as indicated in the table below.
 
 | Param                 | Requirements | Run 1 <br>(default) | Run 2 | Run 3 | Run 4 |
