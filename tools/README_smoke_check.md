@@ -26,7 +26,7 @@ investigating the cause of differences in a specific test.
 ## Example Output
 
 Example output from running `smoke-check run verbose` on all tests when nitrogen limitation was added. Only `russell_2`
-had any differences, as that is the only test with the nitrogen cycle enabled. The output shows the specific
+had any differences, as that was the only test with the nitrogen cycle enabled. The output shows the specific
 differences in `events.out` and `sipnet.out` for that test. Note that `russell_4` is not included in the output because
 it had been disabled due to removal of microbes support at this time.
 
