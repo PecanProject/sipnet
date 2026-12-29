@@ -8,7 +8,7 @@ fineRootFrac 0.2
 coarseRootFrac 0.2
 aMax 89.7681891177546
 aMaxFrac 0.639991846983321
-psnTMin -4.48871541936206 1 -8 8 0.5
+psnTMin -4.48871541936206
 psnTOpt 12.1751920301758
 dVpdSlope 0.131494389623404
 dVpdExp 1.55931336525828
@@ -25,7 +25,7 @@ coarseRootQ10 4.97119639357552
 soilRespQ10 2.9
 growthRespFrac 0.204928460905689
 frozenSoilFolREff 0
-frozenSoilThreshold 0 0 -5 5 0.5
+frozenSoilThreshold 0
 soilRespMoistEffect 1
 leafOnDay 144
 gddLeafOn 166.704771853983
@@ -64,6 +64,15 @@ leafCN 20.0
 woodCN 100.0
 fineRootCN 40.0
 kCN 80.0
+nFixationFracMax 0.5
+halfNFixationMax 1.0
+fAnoxia 0.7
+anaerobicDecompRate 0.5
+anaerobicTransExp 2.0
+soilMethaneRate 0.01
+litterMethaneRate 0.01
 waterDrainFrac 1.0
+plantStorageNInit 5.0
+leafNResorptionFrac 0.5
 leafOnReallocFrac 0.2
 soilCSaturation 1.0

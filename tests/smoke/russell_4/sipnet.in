@@ -13,8 +13,8 @@ DUMP_CONFIG = 1
 !!!!!!!!!!!!!!!!!!!
 !! MODEL OPTIONS !!
 !!!!!!!!!!!!!!!!!!!
-EVENTS = 0
-! Events must be off when microbes is on
+EVENTS = 1
+! Process events found in events.in
 
 GDD = 0
 ! Use growing degree days to determine leaf growth
@@ -26,5 +26,10 @@ SOIL_PHENOL = 1
 ! Use soil temperature to determine leaf growth
 
 LITTER_POOL = 1
+! Enable litter pool in addition to single soil carbon pool
+
+NITROGEN_CYCLE = 1
+! Enable modeling of nitrogen cycle
 
 ANAEROBIC = 1
+! Enable methane and new moisture dep for Rh
