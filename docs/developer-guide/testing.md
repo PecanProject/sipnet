@@ -68,7 +68,7 @@ Updating references intentionally:
 
 Notes:
 
-- Some scenarios are temporarily skipped via a `skip` marker file.
+- A scenario can be temporarily force-passed by adding a `skip` marker file to its directory.
 - `events.out` is a debug artifact listing applied event deltas per timestep; authoritative model state is in `sipnet.out`.
 
 ## Logging in Tests
